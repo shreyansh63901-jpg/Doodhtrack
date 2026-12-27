@@ -172,10 +172,24 @@ export const CustomerDetailPage: React.FC = () => {
             <p className="text-[12px] font-semibold text-forest">Customer Portal Invite Link</p>
             <p className="text-[12.5px] text-ink truncate font-mono">{inviteUrl}</p>
           </div>
-          <Button size="sm" variant="primary" onClick={handleCopy}>
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? 'Copied' : 'Copy link'}
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={buildWhatsAppUrl(
+                customer.whatsappNumber,
+                `Hi ${customer.name}, welcome to DoodhTrack! Open this link to set up your milk delivery account, view daily deliveries & download monthly bills:\n${inviteUrl}`
+              )}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Button size="sm" variant="outline">
+                <MessageCircle className="h-3.5 w-3.5" /> Send on WhatsApp
+              </Button>
+            </a>
+            <Button size="sm" variant="primary" onClick={handleCopy}>
+              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? 'Copied' : 'Copy link'}
+            </Button>
+          </div>
         </Card>
       )}
 

@@ -1,22 +1,57 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound } from 'lucide-react';
+import { CheckCircle2, KeyRound, Loader2 } from 'lucide-react';
 import { useApp } from '@/app/providers/AppProvider';
 import { BrandLogo } from '@/components/shared/BrandLogo';
 import { Button, Input, Label } from '@/components/ui/primitives';
+import { isFirebaseConfigured } from '@/lib/firebase/config';
+import { fetchInviteRecord, redeemFirestoreInvite } from '@/services/firebase/repository';
+import type { InviteRecord } from '@/types/domain';
 
 export const InvitePage: React.FC = () => {
   const { token = '' } = useParams();
-  const { db, business, acceptInvite } = useApp();
+  const { db, business, acceptInvite, notify } = useApp();
   const navigate = useNavigate();
+
+  const [invite, setInvite] = useState<InviteRecord | null | undefined>(
+    isFirebaseConfigured ? undefined : db.invites.find((i) => i.token === token) ?? null
+  );
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const invite = db.invites.find((i) => i.token === token);
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      const found = db.invites.find((i) => i.token === token) ?? null;
+      setInvite(found);
+      if (found?.email) setEmail(found.email);
+      return;
+    }
+    let active = true;
+    void fetchInviteRecord(token)
+      .then((rec) => {
+        if (!active) return;
+        setInvite(rec);
+        if (rec?.email) setEmail(rec.email);
+      })
+      .catch(() => {
+        if (active) setInvite(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [db.invites, token]);
 
-  const handleActivate = (e: React.FormEvent) => {
+  const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+    if (!invite) return;
+    if (!email.trim() || !email.includes('@')) {
+      setError('Enter a valid email address for your login.');
+      return;
+    }
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
@@ -25,6 +60,30 @@ export const InvitePage: React.FC = () => {
       setError('Passwords do not match.');
       return;
     }
+
+    if (isFirebaseConfigured) {
+      setSubmitting(true);
+      try {
+        await redeemFirestoreInvite({
+          token,
+          invite,
+          email: email.trim(),
+          password,
+        });
+        notify('success', 'Account activated', `Welcome, ${invite.customerName}!`);
+        navigate('/portal/home');
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not activate your account. Ask your milk supplier for a fresh invite link.'
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const res = acceptInvite(token, password);
     if (!res.ok) {
       setError(res.error ?? 'Could not activate account.');
@@ -40,7 +99,12 @@ export const InvitePage: React.FC = () => {
           <BrandLogo className="justify-center" />
         </div>
         <div className="bg-surface border border-surface-border rounded-card p-6">
-          {!invite ? (
+          {invite === undefined ? (
+            <div className="py-10 text-center text-[13px] text-ink-secondary flex flex-col items-center gap-2">
+              <Loader2 className="h-5 w-5 animate-spin text-forest" />
+              Checking your invitation link...
+            </div>
+          ) : !invite ? (
             <div className="text-center py-4">
               <KeyRound className="h-8 w-8 text-ink-muted mx-auto mb-2" />
               <h1 className="text-[17px] font-semibold text-ink">Invalid invitation</h1>
@@ -69,15 +133,25 @@ export const InvitePage: React.FC = () => {
               </p>
               <h1 className="text-[19px] font-semibold text-ink mt-1">Welcome, {invite.customerName}</h1>
               <p className="text-[13px] text-ink-secondary mt-1">
-                Set a password to activate your account with {business.name}. You’ll be able to track deliveries, request changes, and download monthly bills.
+                Set up your login with {business.name}. You’ll be able to track daily milk deliveries, request changes, and download monthly bills.
               </p>
 
               <div className="mt-4 p-3 rounded-control bg-surface-subtle text-[12.5px] space-y-0.5">
                 <p className="text-ink-secondary">Mobile: <span className="text-ink font-medium">{invite.phone}</span></p>
-                <p className="text-ink-secondary">Email: <span className="text-ink font-medium">{invite.email}</span></p>
               </div>
 
               <form onSubmit={handleActivate} className="mt-5 space-y-4">
+                <div>
+                  <Label htmlFor="inv-email">Email address (for sign in)</Label>
+                  <Input
+                    id="inv-email"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                </div>
                 <div>
                   <Label htmlFor="inv-pw">Create password</Label>
                   <Input
@@ -101,7 +175,7 @@ export const InvitePage: React.FC = () => {
                   />
                 </div>
                 {error && <p className="text-[12.5px] text-status-error">{error}</p>}
-                <Button type="submit" className="w-full" size="lg">
+                <Button type="submit" className="w-full" size="lg" loading={submitting}>
                   Activate customer portal
                 </Button>
               </form>

@@ -9,6 +9,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import {
   callApproveChangeRequestTx,
   createEmptyDatabase,
+  createFirestoreInvite,
   fetchUserProfile,
   firebaseSignIn,
   firebaseSignOut,
@@ -392,30 +393,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const generateCustomerInvite = useCallback(
     (customerId: string) => {
       const customer = db.customers.find((c) => c.id === customerId);
-      const token = `inv-${customerId.replace('cust_', '')}-${Date.now().toString(36)}`;
+      const randBytes = new Uint8Array(12);
+      crypto.getRandomValues(randBytes);
+      const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      const token = `inv_${randHex}`;
       if (customer) {
         const nowIso = new Date().toISOString();
+        const inviteRecord = {
+          token,
+          businessId: customer.businessId,
+          customerId: customer.id,
+          customerName: customer.name,
+          phone: customer.phone,
+          email: customer.email ?? '',
+          createdAt: nowIso,
+          expiresAt: `${addDaysToDateKey(todayIST, 30)}T23:59:59Z`,
+          usedAt: null,
+        };
         const next: DoodhTrackDatabase = {
           ...db,
-          invites: [
-            {
-              token,
-              businessId: customer.businessId,
-              customerId: customer.id,
-              customerName: customer.name,
-              phone: customer.phone,
-              email: customer.email ?? `${customerId}@portal.doodhtrack.in`,
-              createdAt: nowIso,
-              expiresAt: `${addDaysToDateKey(todayIST, 30)}T23:59:59Z`,
-              usedAt: null,
-            },
-            ...db.invites,
-          ],
+          invites: [inviteRecord, ...db.invites],
           customers: db.customers.map((c) =>
             c.id === customerId ? { ...c, inviteToken: token, inviteSentAt: nowIso } : c
           ),
         };
         setDb(next);
+        if (isFirebaseConfigured) {
+          void createFirestoreInvite(inviteRecord).catch((err) => {
+            console.error('[DoodhTrack] Failed saving invite to Firestore:', err);
+          });
+        }
         persistIfLive(db, next, ['customers']);
       }
       return `${window.location.origin}/invite/${token}`;

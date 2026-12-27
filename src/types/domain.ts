@@ -49,6 +49,7 @@ export interface UserProfile {
   phone: string;
   email: string;
   isActive: boolean;
+  inviteToken?: string;
   createdAt: string; // UTC ISO string
   updatedAt: string;
 }

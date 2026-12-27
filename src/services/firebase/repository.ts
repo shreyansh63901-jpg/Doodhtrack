@@ -11,6 +11,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
@@ -21,6 +22,7 @@ import type {
   Business,
   BusinessSettings,
   DoodhTrackDatabase,
+  InviteRecord,
   UserProfile,
 } from '@/types/domain';
 
@@ -247,6 +249,61 @@ export function subscribeAuthorizedDatabase(
   return () => {
     for (const u of unsubs) u();
   };
+}
+
+export async function fetchInviteRecord(token: string): Promise<InviteRecord | null> {
+  const svc = getFirebaseServices();
+  if (!svc || !token) return null;
+  const snap = await getDoc(doc(svc.db, 'invites', token));
+  if (!snap.exists()) return null;
+  return snap.data() as InviteRecord;
+}
+
+export async function createFirestoreInvite(invite: InviteRecord): Promise<void> {
+  const svc = getFirebaseServices();
+  if (!svc) return;
+  await setDoc(doc(svc.db, 'invites', invite.token), invite);
+}
+
+/**
+ * Create a real Firebase Auth customer account and bind it strictly to the
+ * admin-issued invite's customerId & businessId inside one atomic batch.
+ */
+export async function redeemFirestoreInvite(params: {
+  token: string;
+  invite: InviteRecord;
+  email: string;
+  password: string;
+}): Promise<UserProfile> {
+  const svc = getFirebaseServices();
+  if (!svc) throw new Error('Firebase is not configured.');
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cred = await createUserWithEmailAndPassword(svc.auth, cleanEmail, params.password);
+  const uid = cred.user.uid;
+  const nowIso = new Date().toISOString();
+
+  const profile: UserProfile = {
+    uid,
+    businessId: params.invite.businessId,
+    role: 'customer',
+    customerId: params.invite.customerId,
+    name: params.invite.customerName,
+    phone: params.invite.phone,
+    email: cleanEmail,
+    isActive: true,
+    inviteToken: params.token,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const batch = writeBatch(svc.db);
+  batch.set(doc(svc.db, 'users', uid), profile);
+  batch.update(doc(svc.db, 'invites', params.token), {
+    usedAt: nowIso,
+    usedByUid: uid,
+  });
+  await batch.commit();
+  return profile;
 }
 
 /** Commit one document create/overwrite cleanly to Firestore. */
