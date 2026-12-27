@@ -108,6 +108,7 @@ service cloud.firestore {
           && request.resource.data.status == resource.data.status
           && request.resource.data.authUid == resource.data.authUid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name',
             'phone',
             'whatsappNumber',
             'address',
