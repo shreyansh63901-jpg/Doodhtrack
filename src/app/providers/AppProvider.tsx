@@ -154,6 +154,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const todayIST = getTodayIST();
 
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((tone: ToastMessage['tone'], title: string, description?: string) => {
+    const id = `tst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-1), { id, tone, title, description }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
   const persistIfLive = useCallback(
     (
       prev: DoodhTrackDatabase,
@@ -163,9 +175,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!isFirebaseConfigured) return;
       void syncStateDiffToFirestore(prev, next, collections).catch((err) => {
         console.error('[DoodhTrack] Firestore sync error:', err);
+        notify(
+          'error',
+          'Could not save to cloud database',
+          err instanceof Error ? err.message : 'Please check your connection and retry.'
+        );
       });
     },
-    []
+    [notify]
   );
 
   // Real Firebase Auth session & role-scoped Firestore real-time listeners
@@ -216,18 +233,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     void registerMessagingServiceWorker();
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const notify = useCallback((tone: ToastMessage['tone'], title: string, description?: string) => {
-    const id = `tst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-1), { id, tone, title, description }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
   }, []);
 
   const business = db.businesses[0] ?? createEmptyDatabase().businesses[0];
