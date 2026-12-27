@@ -68,25 +68,47 @@ service cloud.firestore {
         || isDeliveryStaff(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, customerId);
       allow create: if isAdmin(request.resource.data.businessId);
-      allow update: if isAdmin(resource.data.businessId)
+      allow update: if (
+          isAdmin(resource.data.businessId)
+          && request.resource.data.businessId == resource.data.businessId
+        )
         || (
           isCustomerOwner(resource.data.businessId, customerId)
           && request.resource.data.businessId == resource.data.businessId
           && request.resource.data.status == resource.data.status
           && request.resource.data.authUid == resource.data.authUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'phone',
+            'whatsappNumber',
+            'address',
+            'landmark',
+            'locality',
+            'deliveryInstructions',
+            'whatsappOptIn',
+            'notificationPrefs',
+            'updatedAt'
+          ])
         );
       allow delete: if false; // Soft-deactivate instead of deleting history
     }
 
     match /products/{productId} {
       allow read: if sameBusiness(resource.data.businessId);
-      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.currentPricePaise is int
+        && request.resource.data.currentPricePaise > 0;
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId
+        && request.resource.data.currentPricePaise is int
+        && request.resource.data.currentPricePaise > 0;
       allow delete: if false;
     }
 
     match /productPriceHistory/{historyId} {
       allow read: if sameBusiness(resource.data.businessId);
-      allow create: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.pricePerUnitPaise is int
+        && request.resource.data.pricePerUnitPaise > 0;
       allow update, delete: if false; // Immutable historical pricing
     }
 
@@ -95,7 +117,11 @@ service cloud.firestore {
         || isDeliveryStaff(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
       // Customers can never directly create, modify, or delete subscriptions.
-      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.quantity > 0;
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId
+        && request.resource.data.quantity > 0;
       allow delete: if false;
     }
 
@@ -109,19 +135,24 @@ service cloud.firestore {
     match /customerPauses/{pauseId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId;
       allow delete: if false;
     }
 
     match /changeRequests/{requestId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      // Customers may only create pending requests for themselves.
+      // Customers may only create pending requests for themselves with bounded notes.
       allow create: if isCustomerOwner(request.resource.data.businessId, request.resource.data.customerId)
         && request.resource.data.status == 'pending'
+        && (!('customerNote' in request.resource.data) || (request.resource.data.customerNote is string && request.resource.data.customerNote.size() <= 500))
         && !('reviewedBy' in request.resource.data && request.resource.data.reviewedBy != null);
-      // Approval/rejection MUST go through Cloud Functions / Admin SDK transaction.
-      allow update: if isAdmin(resource.data.businessId)
+      allow update: if (
+          isAdmin(resource.data.businessId)
+          && request.resource.data.businessId == resource.data.businessId
+        )
         || (
           isCustomerOwner(resource.data.businessId, resource.data.customerId)
           && resource.data.status == 'pending'
@@ -136,8 +167,8 @@ service cloud.firestore {
         || isDeliveryStaff(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
       allow create: if isAdmin(request.resource.data.businessId);
-      allow update: if isAdmin(resource.data.businessId)
-        || isDeliveryStaff(resource.data.businessId);
+      allow update: if (isAdmin(resource.data.businessId) || isDeliveryStaff(resource.data.businessId))
+        && request.resource.data.businessId == resource.data.businessId;
       allow delete: if false;
     }
 
@@ -152,38 +183,63 @@ service cloud.firestore {
     match /invoices/{invoiceId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      // Issued invoices are written by backend Cloud Functions / Admin only.
-      // Locked invoices can never be modified directly.
       allow create: if isAdmin(request.resource.data.businessId);
-      allow update: if isAdmin(resource.data.businessId) && resource.data.locked == false;
+      // Locked invoices can ONLY update payment settlement fields (items/totals stay immutable forever).
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId
+        && (
+          resource.data.locked == false
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'paymentsAppliedPaise',
+              'balancePaise',
+              'status',
+              'updatedAt'
+            ])
+            && request.resource.data.balancePaise is int
+            && request.resource.data.balancePaise >= 0
+          )
+        );
       allow delete: if false;
     }
 
     match /payments/{paymentId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      // Customers may only submit UPI payment claims in 'pending' verification status.
-      allow create: if isAdmin(request.resource.data.businessId)
+      // Customers may only submit positive integer-paise UPI claims in 'pending' status.
+      allow create: if (
+          isAdmin(request.resource.data.businessId)
+          && request.resource.data.amountPaise is int
+          && request.resource.data.amountPaise > 0
+        )
         || (
           isCustomerOwner(request.resource.data.businessId, request.resource.data.customerId)
           && request.resource.data.verificationStatus == 'pending'
           && request.resource.data.method == 'upi'
+          && request.resource.data.amountPaise is int
+          && request.resource.data.amountPaise > 0
+          && request.resource.data.allocatedAmountPaise == 0
         );
-      allow update: if isAdmin(resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId;
       allow delete: if false;
     }
 
     match /paymentAllocations/{allocationId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      allow create: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0;
       allow update, delete: if false;
     }
 
     match /notificationQueue/{notifId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId;
       allow delete: if false;
     }
 
@@ -196,7 +252,11 @@ service cloud.firestore {
 
     match /expenses/{expenseId} {
       allow read: if isAdmin(resource.data.businessId);
-      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0;
+      allow update: if isAdmin(resource.data.businessId)
+        && request.resource.data.businessId == resource.data.businessId;
       allow delete: if isAdmin(resource.data.businessId);
     }
 
