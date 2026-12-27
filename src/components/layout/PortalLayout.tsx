@@ -7,6 +7,7 @@ import {
   FileText,
   GitPullRequest,
   Home,
+  LogOut,
   Repeat,
   User,
 } from 'lucide-react';
@@ -23,7 +24,7 @@ const PORTAL_NAV = [
 ];
 
 export const PortalLayout: React.FC = () => {
-  const { business, currentUser, db, mode } = useApp();
+  const { business, currentUser, db, mode, logout } = useApp();
   const navigate = useNavigate();
 
   const unreadNotifs = db.notificationQueue.filter(
@@ -68,6 +69,14 @@ export const PortalLayout: React.FC = () => {
               title="Profile"
             >
               <User className="h-[18px] w-[18px]" />
+            </button>
+            <button
+              onClick={logout}
+              className="h-9 w-9 rounded-control flex items-center justify-center text-ink-secondary hover:bg-status-error-bg hover:text-status-error"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-[17px] w-[17px]" />
             </button>
           </div>
         </div>

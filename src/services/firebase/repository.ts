@@ -259,10 +259,27 @@ export async function fetchInviteRecord(token: string): Promise<InviteRecord | n
   return snap.data() as InviteRecord;
 }
 
+/** Recursively remove undefined values so Firestore never rejects writes. */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function createFirestoreInvite(invite: InviteRecord): Promise<void> {
   const svc = getFirebaseServices();
   if (!svc) return;
-  await setDoc(doc(svc.db, 'invites', invite.token), invite);
+  await setDoc(doc(svc.db, 'invites', invite.token), stripUndefined(invite));
 }
 
 /**
@@ -313,7 +330,7 @@ export async function upsertFirestoreDoc<T extends { id: string }>(
 ): Promise<void> {
   const svc = getFirebaseServices();
   if (!svc) return;
-  await setDoc(doc(svc.db, collectionName, record.id), record, { merge: true });
+  await setDoc(doc(svc.db, collectionName, record.id), stripUndefined(record), { merge: true });
 }
 
 export async function patchFirestoreDoc(
@@ -323,7 +340,7 @@ export async function patchFirestoreDoc(
 ): Promise<void> {
   const svc = getFirebaseServices();
   if (!svc) return;
-  await updateDoc(doc(svc.db, collectionName, id), patch);
+  await updateDoc(doc(svc.db, collectionName, id), stripUndefined(patch));
 }
 
 /** Persist newly created/changed items in atomic Firestore batches (up to 450 ops per batch). */
@@ -337,7 +354,7 @@ export async function commitCollectionItems<T extends { id: string }>(
   for (let i = 0; i < items.length; i += CHUNK) {
     const batch = writeBatch(svc.db);
     for (const item of items.slice(i, i + CHUNK)) {
-      batch.set(doc(svc.db, collectionName, item.id), item, { merge: true });
+      batch.set(doc(svc.db, collectionName, item.id), stripUndefined(item), { merge: true });
     }
     await batch.commit();
   }
