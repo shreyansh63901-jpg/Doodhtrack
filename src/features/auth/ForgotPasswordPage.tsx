@@ -4,13 +4,15 @@ import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { BrandLogo } from '@/components/shared/BrandLogo';
 import { Button, Input, Label } from '@/components/ui/primitives';
 import { forgotPasswordSchema } from '@/lib/validation/schemas';
+import { isFirebaseConfigured } from '@/lib/firebase/config';
+import { firebaseSendPasswordReset } from '@/services/firebase/repository';
 
 export const ForgotPasswordPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = forgotPasswordSchema.safeParse({ email });
     if (!parsed.success) {
@@ -18,6 +20,14 @@ export const ForgotPasswordPage: React.FC = () => {
       return;
     }
     setError('');
+    if (isFirebaseConfigured) {
+      try {
+        await firebaseSendPasswordReset(email);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send reset email.');
+        return;
+      }
+    }
     setSent(true);
   };
 

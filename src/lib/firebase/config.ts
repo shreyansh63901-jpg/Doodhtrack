@@ -1,6 +1,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, type Auth } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator, type Firestore } from 'firebase/firestore';
+import { getFunctions, connectFunctionsEmulator, type Functions } from 'firebase/functions';
 import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
 
 const firebaseEnv = {
@@ -37,12 +38,14 @@ export const firebasePublicConfig = {
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
+let functionsInstance: Functions | null = null;
 let emulatorsConnected = false;
 
 export function getFirebaseServices(): {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
+  functions: Functions;
 } | null {
   if (!isFirebaseConfigured) return null;
 
@@ -50,10 +53,12 @@ export function getFirebaseServices(): {
     appInstance = getApps().length ? getApps()[0] : initializeApp(firebasePublicConfig);
     authInstance = getAuth(appInstance);
     dbInstance = getFirestore(appInstance);
+    functionsInstance = getFunctions(appInstance, 'asia-south1');
 
     if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true' && !emulatorsConnected) {
       connectAuthEmulator(authInstance, 'http://127.0.0.1:9099', { disableWarnings: true });
       connectFirestoreEmulator(dbInstance, '127.0.0.1', 8080);
+      connectFunctionsEmulator(functionsInstance, '127.0.0.1', 5001);
       emulatorsConnected = true;
     }
   }
@@ -62,6 +67,7 @@ export function getFirebaseServices(): {
     app: appInstance,
     auth: authInstance!,
     db: dbInstance!,
+    functions: functionsInstance!,
   };
 }
 

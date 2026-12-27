@@ -46,7 +46,14 @@ const RequireRole: React.FC<{ role: 'admin' | 'customer'; children: React.ReactN
   role,
   children,
 }) => {
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-surface-canvas flex items-center justify-center text-[13.5px] text-ink-secondary">
+        Loading DoodhTrack...
+      </div>
+    );
+  }
   if (!currentUser) return <Navigate to="/login" replace />;
   if (role === 'admin' && currentUser.role === 'customer') {
     return <Navigate to="/portal/home" replace />;
@@ -58,7 +65,14 @@ const RequireRole: React.FC<{ role: 'admin' | 'customer'; children: React.ReactN
 };
 
 const RootRedirect: React.FC = () => {
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-surface-canvas flex items-center justify-center text-[13.5px] text-ink-secondary">
+        Loading DoodhTrack...
+      </div>
+    );
+  }
   if (!currentUser) return <Navigate to="/login" replace />;
   return (
     <Navigate

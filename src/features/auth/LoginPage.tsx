@@ -12,16 +12,22 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = login(email, password);
-    if (!res.ok || !res.user) {
-      setError(res.error ?? 'Invalid credentials.');
-      return;
+    setSubmitting(true);
+    try {
+      const res = await login(email, password);
+      if (!res.ok || !res.user) {
+        setError(res.error ?? 'Invalid credentials.');
+        return;
+      }
+      navigate(res.user.role === 'customer' ? '/portal/home' : '/admin/dashboard');
+    } finally {
+      setSubmitting(false);
     }
-    navigate(res.user.role === 'customer' ? '/portal/home' : '/admin/dashboard');
   };
 
   return (
@@ -89,7 +95,7 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            <Button type="submit" className="w-full" size="lg">
+            <Button type="submit" className="w-full" size="lg" loading={submitting}>
               Sign in
             </Button>
           </form>

@@ -2,8 +2,19 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   isFcmConfigured,
   isFirebaseConfigured,
+  getFirebaseServices,
   registerMessagingServiceWorker,
 } from '@/lib/firebase/config';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  callApproveChangeRequestTx,
+  createEmptyDatabase,
+  fetchUserProfile,
+  firebaseSignIn,
+  firebaseSignOut,
+  subscribeAuthorizedDatabase,
+  syncStateDiffToFirestore,
+} from '@/services/firebase/repository';
 import { addDaysToDateKey, formatINR, getTodayIST, rupeesToPaise } from '@/lib/formatting';
 import { createDemoSeedDatabase, DEMO_BUSINESS_ID } from '@/services/data/seed';
 import {
@@ -55,7 +66,8 @@ interface AppContextValue {
   notify: (tone: ToastMessage['tone'], title: string, description?: string) => void;
 
   // Auth
-  login: (email: string, password: string) => { ok: boolean; error?: string; user?: UserProfile };
+  authLoading: boolean;
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string; user?: UserProfile }>;
   loginAsDemoRole: (role: 'admin' | 'customer') => UserProfile;
   logout: () => void;
   acceptInvite: (token: string, password: string) => { ok: boolean; error?: string; user?: UserProfile };
@@ -131,12 +143,75 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [db, setDb] = useState<DoodhTrackDatabase>(() => createDemoSeedDatabase());
+  const mode: 'demo' | 'firebase' = isFirebaseConfigured ? 'firebase' : 'demo';
+  const [db, setDb] = useState<DoodhTrackDatabase>(() =>
+    isFirebaseConfigured ? createEmptyDatabase() : createDemoSeedDatabase()
+  );
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const mode: 'demo' | 'firebase' = isFirebaseConfigured ? 'firebase' : 'demo';
   const todayIST = getTodayIST();
+
+  const persistIfLive = useCallback(
+    (
+      prev: DoodhTrackDatabase,
+      next: DoodhTrackDatabase,
+      collections: Array<keyof DoodhTrackDatabase>
+    ) => {
+      if (!isFirebaseConfigured) return;
+      void syncStateDiffToFirestore(prev, next, collections).catch((err) => {
+        console.error('[DoodhTrack] Firestore sync error:', err);
+      });
+    },
+    []
+  );
+
+  // Real Firebase Auth session & role-scoped Firestore real-time listeners
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const svc = getFirebaseServices();
+    if (!svc) {
+      setAuthLoading(false);
+      return;
+    }
+    const unsubAuth = onAuthStateChanged(svc.auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(null);
+        setDb(createEmptyDatabase());
+        setAuthLoading(false);
+        return;
+      }
+      try {
+        const profile = await fetchUserProfile(fbUser.uid);
+        if (profile && profile.isActive) {
+          setCurrentUser(profile);
+        } else {
+          setCurrentUser(null);
+        }
+      } catch (err) {
+        console.error('[DoodhTrack] Failed loading user profile:', err);
+        setCurrentUser(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !currentUser) return;
+    const unsubDb = subscribeAuthorizedDatabase(
+      currentUser,
+      (key, rows) => {
+        setDb((prev) => ({ ...prev, [key]: rows }));
+      },
+      (err) => {
+        console.error('[DoodhTrack] Firestore listener error:', err);
+      }
+    );
+    return () => unsubDb();
+  }, [currentUser]);
 
   useEffect(() => {
     void registerMessagingServiceWorker();
@@ -154,23 +229,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3200);
   }, []);
 
-  const business = db.businesses[0];
-  const settings = db.businessSettings[0];
+  const business = db.businesses[0] ?? createEmptyDatabase().businesses[0];
+  const settings = db.businessSettings[0] ?? createEmptyDatabase().businessSettings[0];
 
   const login = useCallback(
-    (email: string, password: string) => {
+    async (email: string, password: string) => {
       const normalized = email.trim().toLowerCase();
       if (!normalized || password.length < 6) {
         return { ok: false, error: 'Enter a valid email and password (min 6 characters).' };
       }
-      // In demo/seed mode, match seeded user accounts cleanly.
+
+      if (isFirebaseConfigured) {
+        try {
+          const profile = await firebaseSignIn(normalized, password);
+          setCurrentUser(profile);
+          notify('success', `Signed in as ${profile.name}`);
+          return { ok: true, user: profile };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Sign-in failed. Check your email and password.',
+          };
+        }
+      }
+
+      // Isolated demo/seed mode accounts (active only when Firebase env keys are absent).
       const matched = db.users.find((u) => u.email.toLowerCase() === normalized && u.isActive);
       if (!matched) {
         return {
           ok: false,
-          error: isFirebaseConfigured
-            ? 'No active account found for this email.'
-            : 'Demo mode accounts: admin@doodhtrack.in or rahul.sharma@example.in (any 6+ char password).',
+          error: 'Demo mode accounts: admin@doodhtrack.in or rahul.sharma@example.in (any 6+ char password).',
         };
       }
       setCurrentUser(matched);
@@ -194,6 +282,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(() => {
+    if (isFirebaseConfigured) {
+      void firebaseSignOut();
+    }
     setCurrentUser(null);
     notify('info', 'Signed out');
   }, [notify]);
@@ -238,11 +329,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCustomer: AppContextValue['addCustomer'] = useCallback(
     (input) => {
       const nowIso = new Date().toISOString();
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
       const nextNum = 101 + db.customers.length;
       const newCust: Customer = {
         ...input,
         id: `cust_${Date.now().toString(36)}`,
-        businessId: DEMO_BUSINESS_ID,
+        businessId: bizId,
         authUid: null,
         customerCode: `DT-${nextNum}`,
         notificationPrefs: {
@@ -256,13 +348,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      setDb((prev) => ({
-        ...prev,
-        customers: [newCust, ...prev.customers],
+      const next: DoodhTrackDatabase = {
+        ...db,
+        customers: [newCust, ...db.customers],
         auditLogs: [
           {
             id: `aud_${Date.now()}`,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             entityType: 'customer',
             entityId: newCust.id,
             action: 'customer.created',
@@ -272,25 +364,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             summary: `Added customer ${newCust.name} (${newCust.locality})`,
             createdAt: nowIso,
           },
-          ...prev.auditLogs,
+          ...db.auditLogs,
         ],
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['customers', 'auditLogs']);
       notify('success', 'Customer added', `${newCust.name} (${newCust.customerCode}) created.`);
       return newCust;
     },
-    [currentUser, db.customers.length, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const updateCustomer = useCallback(
     (customerId: string, patch: Partial<Customer>) => {
       const nowIso = new Date().toISOString();
-      setDb((prev) => ({
-        ...prev,
-        customers: prev.customers.map((c) => (c.id === customerId ? { ...c, ...patch, updatedAt: nowIso } : c)),
-      }));
+      const next: DoodhTrackDatabase = {
+        ...db,
+        customers: db.customers.map((c) => (c.id === customerId ? { ...c, ...patch, updatedAt: nowIso } : c)),
+      };
+      setDb(next);
+      persistIfLive(db, next, ['customers']);
       notify('success', 'Customer updated');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const generateCustomerInvite = useCallback(
@@ -299,8 +395,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const token = `inv-${customerId.replace('cust_', '')}-${Date.now().toString(36)}`;
       if (customer) {
         const nowIso = new Date().toISOString();
-        setDb((prev) => ({
-          ...prev,
+        const next: DoodhTrackDatabase = {
+          ...db,
           invites: [
             {
               token,
@@ -313,30 +409,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               expiresAt: `${addDaysToDateKey(todayIST, 30)}T23:59:59Z`,
               usedAt: null,
             },
-            ...prev.invites,
+            ...db.invites,
           ],
-          customers: prev.customers.map((c) =>
+          customers: db.customers.map((c) =>
             c.id === customerId ? { ...c, inviteToken: token, inviteSentAt: nowIso } : c
           ),
-        }));
+        };
+        setDb(next);
+        persistIfLive(db, next, ['customers']);
       }
       return `${window.location.origin}/invite/${token}`;
     },
-    [db.customers, todayIST]
+    [db, persistIfLive, todayIST]
   );
 
   const addProduct: AppContextValue['addProduct'] = useCallback(
     (input) => {
       const nowIso = new Date().toISOString();
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
       const pricePaise = rupeesToPaise(input.priceRupees);
       const id = `prod_${Date.now().toString(36)}`;
-      setDb((prev) => ({
-        ...prev,
+      const next: DoodhTrackDatabase = {
+        ...db,
         products: [
-          ...prev.products,
+          ...db.products,
           {
             id,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             name: input.name,
             description: input.description,
             unit: input.unit,
@@ -347,10 +446,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
         ],
         productPriceHistory: [
-          ...prev.productPriceHistory,
+          ...db.productPriceHistory,
           {
             id: `ph_${Date.now().toString(36)}`,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             productId: id,
             pricePerUnitPaise: pricePaise,
             effectiveFrom: todayIST,
@@ -359,29 +458,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             createdAt: nowIso,
           },
         ],
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['products', 'productPriceHistory']);
       notify('success', 'Product added', `${input.name} at ${formatINR(pricePaise)} / ${input.unit}`);
     },
-    [currentUser?.uid, notify, todayIST]
+    [currentUser, db, notify, persistIfLive, todayIST]
   );
 
   const updateProductPrice = useCallback(
     (productId: string, priceRupees: number, effectiveFrom: string = todayIST) => {
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
       const pricePaise = rupeesToPaise(priceRupees);
       const nowIso = new Date().toISOString();
       const prevEnd = addDaysToDateKey(effectiveFrom, -1);
-      setDb((prev) => ({
-        ...prev,
-        products: prev.products.map((p) =>
+      const next: DoodhTrackDatabase = {
+        ...db,
+        products: db.products.map((p) =>
           p.id === productId ? { ...p, currentPricePaise: pricePaise, updatedAt: nowIso } : p
         ),
         productPriceHistory: [
-          ...prev.productPriceHistory.map((h) =>
+          ...db.productPriceHistory.map((h) =>
             h.productId === productId && h.effectiveTo === null ? { ...h, effectiveTo: prevEnd } : h
           ),
           {
             id: `ph_${Date.now().toString(36)}`,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             productId,
             pricePerUnitPaise: pricePaise,
             effectiveFrom,
@@ -393,7 +495,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         auditLogs: [
           {
             id: `aud_${Date.now()}`,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             entityType: 'product',
             entityId: productId,
             action: 'product.price_updated',
@@ -403,37 +505,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             summary: `Updated product rate to ${formatINR(pricePaise)} effective ${effectiveFrom}. Historical delivery prices preserved.`,
             createdAt: nowIso,
           },
-          ...prev.auditLogs,
+          ...db.auditLogs,
         ],
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['products', 'productPriceHistory', 'auditLogs']);
       notify('success', 'Price updated', `New rate ${formatINR(pricePaise)} logged to price history.`);
     },
-    [currentUser, notify, todayIST]
+    [currentUser, db, notify, persistIfLive, todayIST]
   );
 
   const toggleProductActive = useCallback(
     (productId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        products: prev.products.map((p) => (p.id === productId ? { ...p, active: !p.active } : p)),
-      }));
+      const next: DoodhTrackDatabase = {
+        ...db,
+        products: db.products.map((p) => (p.id === productId ? { ...p, active: !p.active } : p)),
+      };
+      setDb(next);
+      persistIfLive(db, next, ['products']);
       notify('info', 'Product status updated');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const createSubscription: AppContextValue['createSubscription'] = useCallback(
     (input) => {
       const product = db.products.find((p) => p.id === input.productId);
       if (!product) return;
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
       const nowIso = new Date().toISOString();
       const id = `sub_${Date.now().toString(36)}`;
-      setDb((prev) => ({
-        ...prev,
+      const next: DoodhTrackDatabase = {
+        ...db,
         subscriptions: [
           {
             id,
-            businessId: DEMO_BUSINESS_ID,
+            businessId: bizId,
             customerId: input.customerId,
             productId: input.productId,
             quantity: input.quantity,
@@ -450,113 +557,123 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             createdAt: nowIso,
             updatedAt: nowIso,
           },
-          ...prev.subscriptions,
+          ...db.subscriptions,
         ],
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['subscriptions']);
       notify('success', 'Subscription created');
     },
-    [db.products, notify]
+    [currentUser?.businessId, db, notify, persistIfLive]
   );
 
   const pauseSubscription = useCallback(
     (subscriptionId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((s) =>
+      const next: DoodhTrackDatabase = {
+        ...db,
+        subscriptions: db.subscriptions.map((s) =>
           s.id === subscriptionId ? { ...s, status: 'paused', updatedAt: new Date().toISOString() } : s
         ),
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['subscriptions']);
       notify('info', 'Subscription paused');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const resumeSubscription = useCallback(
     (subscriptionId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((s) =>
+      const next: DoodhTrackDatabase = {
+        ...db,
+        subscriptions: db.subscriptions.map((s) =>
           s.id === subscriptionId ? { ...s, status: 'active', updatedAt: new Date().toISOString() } : s
         ),
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['subscriptions']);
       notify('success', 'Subscription resumed');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const endSubscription = useCallback(
     (subscriptionId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((s) =>
+      const next: DoodhTrackDatabase = {
+        ...db,
+        subscriptions: db.subscriptions.map((s) =>
           s.id === subscriptionId
             ? { ...s, status: 'ended', effectiveTo: todayIST, updatedAt: new Date().toISOString() }
             : s
         ),
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['subscriptions']);
       notify('info', 'Subscription ended');
     },
-    [notify, todayIST]
+    [db, notify, persistIfLive, todayIST]
   );
 
   const editSubscriptionVersioned = useCallback(
     (subscriptionId: string, quantity: number, effectiveFrom: string, deliveryTime: string) => {
       const nowIso = new Date().toISOString();
-      setDb((prev) => {
-        const old = prev.subscriptions.find((s) => s.id === subscriptionId);
-        if (!old) return prev;
-        const newSub = {
-          ...old,
-          id: `sub_${Date.now().toString(36)}`,
-          quantity,
-          deliveryTime,
-          effectiveFrom,
-          effectiveTo: null,
-          status: 'active' as const,
-          previousSubscriptionId: old.id,
-          version: old.version + 1,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        return {
-          ...prev,
-          subscriptions: [
-            newSub,
-            ...prev.subscriptions.map((s) =>
-              s.id === subscriptionId
-                ? { ...s, status: 'superseded' as const, effectiveTo: addDaysToDateKey(effectiveFrom, -1), updatedAt: nowIso }
-                : s
-            ),
-          ],
-          subscriptionChanges: [
-            {
-              id: `subchg_${Date.now().toString(36)}`,
-              businessId: old.businessId,
-              customerId: old.customerId,
-              oldSubscriptionId: old.id,
-              newSubscriptionId: newSub.id,
-              requestId: null,
-              changeType: quantity >= old.quantity ? 'quantity_increase' : 'quantity_decrease',
-              previousQuantity: old.quantity,
-              newQuantity: quantity,
-              effectiveFrom,
-              actorId: currentUser?.uid ?? 'usr_admin',
-              note: 'Admin versioned update',
-              createdAt: nowIso,
-            },
-            ...prev.subscriptionChanges,
-          ],
-        };
-      });
+      const old = db.subscriptions.find((s) => s.id === subscriptionId);
+      if (!old) return;
+      const newSub = {
+        ...old,
+        id: `sub_${Date.now().toString(36)}`,
+        quantity,
+        deliveryTime,
+        effectiveFrom,
+        effectiveTo: null,
+        status: 'active' as const,
+        previousSubscriptionId: old.id,
+        version: old.version + 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const next: DoodhTrackDatabase = {
+        ...db,
+        subscriptions: [
+          newSub,
+          ...db.subscriptions.map((s) =>
+            s.id === subscriptionId
+              ? { ...s, status: 'superseded' as const, effectiveTo: addDaysToDateKey(effectiveFrom, -1), updatedAt: nowIso }
+              : s
+          ),
+        ],
+        subscriptionChanges: [
+          {
+            id: `subchg_${Date.now().toString(36)}`,
+            businessId: old.businessId,
+            customerId: old.customerId,
+            oldSubscriptionId: old.id,
+            newSubscriptionId: newSub.id,
+            requestId: null,
+            changeType: quantity >= old.quantity ? 'quantity_increase' : 'quantity_decrease',
+            previousQuantity: old.quantity,
+            newQuantity: quantity,
+            effectiveFrom,
+            actorId: currentUser?.uid ?? 'usr_admin',
+            note: 'Admin versioned update',
+            createdAt: nowIso,
+          },
+          ...db.subscriptionChanges,
+        ],
+      };
+      setDb(next);
+      persistIfLive(db, next, ['subscriptions', 'subscriptionChanges']);
       notify('success', 'New subscription version created', 'Previous version preserved for historical billing.');
     },
-    [currentUser?.uid, notify]
+    [currentUser?.uid, db, notify, persistIfLive]
   );
 
   const generateDeliveriesForDate = useCallback(
     (dateKey: string) => {
-      const res = generateDailyDeliveries(db, DEMO_BUSINESS_ID, dateKey, currentUser?.uid ?? 'usr_admin');
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
+      const res = generateDailyDeliveries(db, bizId, dateKey, currentUser?.uid ?? 'usr_admin');
       setDb(res.nextDb);
+      persistIfLive(db, res.nextDb, ['deliveryRecords', 'deliveryEvents', 'notificationQueue']);
       notify(
         'success',
         'Daily deliveries synced',
@@ -564,7 +681,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return { created: res.created.length, skipped: res.skippedExisting };
     },
-    [currentUser?.uid, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const updateDelivery: AppContextValue['updateDelivery'] = useCallback(
@@ -573,6 +690,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const res = updateDeliveryStatus(db, { ...params, actor: currentUser });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['deliveryRecords', 'deliveryEvents', 'auditLogs', 'notificationQueue']);
         notify('success', `Marked ${params.newStatus.replace(/_/g, ' ')}`);
         return true;
       } catch (err) {
@@ -580,16 +698,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const submitChangeRequest: AppContextValue['submitChangeRequest'] = useCallback(
     (input) => {
       const nowIso = new Date().toISOString();
+      const bizId = currentUser?.businessId ?? DEMO_BUSINESS_ID;
       const sub = input.subscriptionId ? db.subscriptions.find((s) => s.id === input.subscriptionId) : null;
       const req: ChangeRequest = {
         id: `req_${Date.now().toString(36)}`,
-        businessId: DEMO_BUSINESS_ID,
+        businessId: bizId,
         customerId: input.customerId,
         subscriptionId: input.subscriptionId,
         deliveryId: input.deliveryId ?? null,
@@ -611,26 +730,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      setDb((prev) => ({ ...prev, changeRequests: [req, ...prev.changeRequests] }));
+      const next: DoodhTrackDatabase = { ...db, changeRequests: [req, ...db.changeRequests] };
+      setDb(next);
+      persistIfLive(db, next, ['changeRequests']);
       notify('success', 'Request submitted', 'Sent to the dairy owner for approval.');
       return req;
     },
-    [db.subscriptions, notify]
+    [currentUser?.businessId, db, notify, persistIfLive]
   );
 
   const cancelChangeRequest = useCallback(
     (requestId: string) => {
-      setDb((prev) => ({
-        ...prev,
-        changeRequests: prev.changeRequests.map((r) =>
+      const next: DoodhTrackDatabase = {
+        ...db,
+        changeRequests: db.changeRequests.map((r) =>
           r.id === requestId && r.status === 'pending'
             ? { ...r, status: 'cancelled', updatedAt: new Date().toISOString() }
             : r
         ),
-      }));
+      };
+      setDb(next);
+      persistIfLive(db, next, ['changeRequests']);
       notify('info', 'Request cancelled');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const approveRequest: AppContextValue['approveRequest'] = useCallback(
@@ -647,6 +770,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Created v${res.newSubscription.version} (${res.newSubscription.quantity} L). Updated ${res.updatedDeliveriesCount} future scheduled deliveries.`
           : 'Request approved and applied.';
         setDb(res.nextDb);
+        if (isFirebaseConfigured) {
+          void callApproveChangeRequestTx({ requestId, adminNote, allowRetroactive }).catch((err) => {
+            console.error('[DoodhTrack] Backend approval tx failed:', err);
+          });
+        }
         notify('success', 'Request approved', outMsg);
         return { ok: true, message: outMsg };
       } catch (err) {
@@ -668,6 +796,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const res = rejectChangeRequest(db, { requestId, actor: currentUser, adminNote });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['changeRequests', 'notificationQueue', 'auditLogs']);
         notify('info', 'Request rejected');
         return true;
       } catch (err) {
@@ -675,7 +804,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const issueInvoiceForCustomer = useCallback(
@@ -683,13 +812,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) return false;
       try {
         const res = generateMonthlyInvoice(db, {
-          businessId: DEMO_BUSINESS_ID,
+          businessId: currentUser.businessId,
           customerId,
           billingPeriod,
           actor: currentUser,
           allowWithUnresolved,
         });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['invoices', 'notificationQueue', 'auditLogs']);
         notify('success', 'Invoice generated & locked');
         return true;
       } catch (err) {
@@ -697,7 +827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const issueAllInvoicesForMonth = useCallback(
@@ -708,7 +838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const c of db.customers) {
         try {
           const res = generateMonthlyInvoice(next, {
-            businessId: DEMO_BUSINESS_ID,
+            businessId: currentUser.businessId,
             customerId: c.id,
             billingPeriod,
             actor: currentUser,
@@ -722,13 +852,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setDb(next);
       if (issued > 0) {
+        persistIfLive(db, next, ['invoices', 'notificationQueue', 'auditLogs']);
         notify('success', `Issued ${issued} invoice(s)`, `Locked for ${billingPeriod}`);
       } else {
         notify('info', 'No new invoices issued', 'Either already generated or unresolved deliveries remain.');
       }
       return issued;
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const addPayment: AppContextValue['addPayment'] = useCallback(
@@ -737,7 +868,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const amountPaise = rupeesToPaise(input.amountRupees);
         const res = recordPayment(db, {
-          businessId: DEMO_BUSINESS_ID,
+          businessId: currentUser.businessId,
           customerId: input.customerId,
           amountPaise,
           method: input.method,
@@ -748,6 +879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           autoAllocate: input.autoAllocate,
         });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['payments', 'paymentAllocations', 'invoices', 'auditLogs']);
         notify(
           'success',
           currentUser.role === 'admin' ? 'Payment recorded' : 'UPI claim submitted',
@@ -761,7 +893,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const verifyCustomerPayment = useCallback(
@@ -770,6 +902,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const res = verifyPayment(db, { paymentId, approve, actor: currentUser });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['payments', 'paymentAllocations', 'invoices', 'auditLogs']);
         notify('success', approve ? 'UPI payment verified & allocated' : 'UPI claim rejected');
         return true;
       } catch (err) {
@@ -777,7 +910,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const manualAllocatePayment = useCallback(
@@ -791,6 +924,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           actor: currentUser,
         });
         setDb(res.nextDb);
+        persistIfLive(db, res.nextDb, ['payments', 'paymentAllocations', 'invoices']);
         notify('success', 'Payment allocated');
         return true;
       } catch (err) {
@@ -798,57 +932,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const retryNotification = useCallback(
     (notificationId: string) => {
       const nowIso = new Date().toISOString();
-      setDb((prev) => {
-        const target = prev.notificationQueue.find((n) => n.id === notificationId);
-        if (!target) return prev;
-        const canSend = target.channel === 'push' ? isFcmConfigured : prev.businessSettings[0].whatsappConfigured;
-        if (!canSend) {
+      const target = db.notificationQueue.find((n) => n.id === notificationId);
+      if (!target) return;
+      const canSend = target.channel === 'push' ? isFcmConfigured : settings.whatsappConfigured;
+      const next: DoodhTrackDatabase = {
+        ...db,
+        notificationQueue: db.notificationQueue.map((n) => {
+          if (n.id !== notificationId) return n;
+          if (!canSend) {
+            return {
+              ...n,
+              attempts: n.attempts + 1,
+              errorMessage:
+                n.channel === 'whatsapp'
+                  ? 'Still waiting for WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID secrets on Cloud Functions.'
+                  : 'FCM Web Push VAPID key not configured in environment.',
+              updatedAt: nowIso,
+            };
+          }
           return {
-            ...prev,
-            notificationQueue: prev.notificationQueue.map((n) =>
-              n.id === notificationId
-                ? {
-                    ...n,
-                    attempts: n.attempts + 1,
-                    errorMessage:
-                      n.channel === 'whatsapp'
-                        ? 'Still waiting for WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID secrets on Cloud Functions.'
-                        : 'FCM Web Push VAPID key not configured in environment.',
-                    updatedAt: nowIso,
-                  }
-                : n
-            ),
+            ...n,
+            status: 'pending',
+            attempts: n.attempts + 1,
+            errorMessage: null,
+            updatedAt: nowIso,
           };
-        }
-        return {
-          ...prev,
-          notificationQueue: prev.notificationQueue.map((n) =>
-            n.id === notificationId ? { ...n, status: 'sent', attempts: n.attempts + 1, errorMessage: null, sentAt: nowIso, updatedAt: nowIso } : n
-          ),
-        };
-      });
-      notify('info', 'Retry attempted', 'Credentials check recorded in notification log.');
+        }),
+      };
+      setDb(next);
+      persistIfLive(db, next, ['notificationQueue']);
+      notify('info', 'Retry queued', canSend ? 'Will be dispatched by notification worker.' : 'Credentials not yet configured.');
     },
-    [notify]
+    [db, notify, persistIfLive, settings.whatsappConfigured]
   );
 
   const updateSettings = useCallback(
     (businessPatch: Partial<Business>, settingsPatch: Partial<BusinessSettings>) => {
       const nowIso = new Date().toISOString();
-      setDb((prev) => ({
-        ...prev,
-        businesses: prev.businesses.map((b, i) => (i === 0 ? { ...b, ...businessPatch, updatedAt: nowIso } : b)),
-        businessSettings: prev.businessSettings.map((s, i) => (i === 0 ? { ...s, ...settingsPatch, updatedAt: nowIso } : s)),
-      }));
+      const next: DoodhTrackDatabase = {
+        ...db,
+        businesses: db.businesses.map((b, i) => (i === 0 ? { ...b, ...businessPatch, updatedAt: nowIso } : b)),
+        businessSettings: db.businessSettings.map((s, i) => (i === 0 ? { ...s, ...settingsPatch, updatedAt: nowIso } : s)),
+      };
+      setDb(next);
+      persistIfLive(db, next, ['businesses', 'businessSettings']);
       notify('success', 'Settings saved');
     },
-    [notify]
+    [db, notify, persistIfLive]
   );
 
   const resetDemoData = useCallback(() => {
@@ -870,6 +1006,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toasts,
       dismissToast,
       notify,
+      authLoading,
       login,
       loginAsDemoRole,
       logout,
@@ -910,6 +1047,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toasts,
       dismissToast,
       notify,
+      authLoading,
       login,
       loginAsDemoRole,
       logout,
