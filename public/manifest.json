@@ -1,0 +1,18 @@
+{
+  "name": "DoodhTrack",
+  "short_name": "DoodhTrack",
+  "description": "Fresh milk. Clear records. Simple management.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F7F2",
+  "theme_color": "#244B3B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

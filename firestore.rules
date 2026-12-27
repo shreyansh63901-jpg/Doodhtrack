@@ -1,0 +1,207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && currentUser().isActive == true;
+    }
+
+    function isAdmin(businessId) {
+      return isActiveUser()
+        && currentUser().role == 'admin'
+        && currentUser().businessId == businessId;
+    }
+
+    function isDeliveryStaff(businessId) {
+      return isActiveUser()
+        && currentUser().role == 'delivery_staff'
+        && currentUser().businessId == businessId;
+    }
+
+    function isCustomerOwner(businessId, customerId) {
+      return isActiveUser()
+        && currentUser().role == 'customer'
+        && currentUser().businessId == businessId
+        && currentUser().customerId == customerId;
+    }
+
+    function sameBusiness(businessId) {
+      return isActiveUser() && currentUser().businessId == businessId;
+    }
+
+    // Users collection: users can read their own profile; cannot self-escalate role.
+    match /users/{uid} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid || isAdmin(resource.data.businessId)
+      );
+      allow create: if false; // Created exclusively by Admin SDK / Cloud Functions
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.businessId == resource.data.businessId
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.isActive == resource.data.isActive;
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId} {
+      allow read: if sameBusiness(businessId);
+      allow write: if isAdmin(businessId);
+    }
+
+    match /businessSettings/{businessId} {
+      allow read: if isAdmin(businessId);
+      allow write: if isAdmin(businessId);
+    }
+
+    match /customers/{customerId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isDeliveryStaff(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, customerId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId)
+        || (
+          isCustomerOwner(resource.data.businessId, customerId)
+          && request.resource.data.businessId == resource.data.businessId
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.authUid == resource.data.authUid
+        );
+      allow delete: if false; // Soft-deactivate instead of deleting history
+    }
+
+    match /products/{productId} {
+      allow read: if sameBusiness(resource.data.businessId);
+      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /productPriceHistory/{historyId} {
+      allow read: if sameBusiness(resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update, delete: if false; // Immutable historical pricing
+    }
+
+    match /subscriptions/{subscriptionId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isDeliveryStaff(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      // Customers can never directly create, modify, or delete subscriptions.
+      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /subscriptionChanges/{changeId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update, delete: if false; // Immutable audit trail
+    }
+
+    match /customerPauses/{pauseId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /changeRequests/{requestId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      // Customers may only create pending requests for themselves.
+      allow create: if isCustomerOwner(request.resource.data.businessId, request.resource.data.customerId)
+        && request.resource.data.status == 'pending'
+        && !('reviewedBy' in request.resource.data && request.resource.data.reviewedBy != null);
+      // Approval/rejection MUST go through Cloud Functions / Admin SDK transaction.
+      allow update: if isAdmin(resource.data.businessId)
+        || (
+          isCustomerOwner(resource.data.businessId, resource.data.customerId)
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    match /deliveryRecords/{deliveryId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isDeliveryStaff(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId)
+        || isDeliveryStaff(resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /deliveryEvents/{eventId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isDeliveryStaff(resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        || isDeliveryStaff(request.resource.data.businessId);
+      allow update, delete: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      // Issued invoices are written by backend Cloud Functions / Admin only.
+      // Locked invoices can never be modified directly.
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update: if isAdmin(resource.data.businessId) && resource.data.locked == false;
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      // Customers may only submit UPI payment claims in 'pending' verification status.
+      allow create: if isAdmin(request.resource.data.businessId)
+        || (
+          isCustomerOwner(request.resource.data.businessId, request.resource.data.customerId)
+          && request.resource.data.verificationStatus == 'pending'
+          && request.resource.data.method == 'upi'
+        );
+      allow update: if isAdmin(resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /paymentAllocations/{allocationId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update, delete: if false;
+    }
+
+    match /notificationQueue/{notifId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow delete: if false;
+    }
+
+    match /notificationLogs/{logId} {
+      allow read: if isAdmin(resource.data.businessId)
+        || isCustomerOwner(resource.data.businessId, resource.data.customerId);
+      allow create: if false; // Written by server-side notification worker
+      allow update, delete: if false;
+    }
+
+    match /expenses/{expenseId} {
+      allow read, write: if isAdmin(request.resource.data.businessId);
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin(resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId);
+      allow update, delete: if false;
+    }
+  }
+}
