@@ -195,7 +195,9 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
-      allow read, write: if isAdmin(request.resource.data.businessId);
+      allow read: if isAdmin(resource.data.businessId);
+      allow create, update: if isAdmin(request.resource.data.businessId);
+      allow delete: if isAdmin(resource.data.businessId);
     }
 
     match /auditLogs/{logId} {

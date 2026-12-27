@@ -770,10 +770,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Created v${res.newSubscription.version} (${res.newSubscription.quantity} L). Updated ${res.updatedDeliveriesCount} future scheduled deliveries.`
           : 'Request approved and applied.';
         setDb(res.nextDb);
+        // Persist directly via Firestore batch (works on free Spark plan without Cloud Functions;
+        // firestore.rules enforces admin-only writes). When Cloud Functions are deployed on Blaze,
+        // set VITE_USE_CLOUD_FUNCTIONS=true to invoke approveChangeRequestTx instead.
         if (isFirebaseConfigured) {
-          void callApproveChangeRequestTx({ requestId, adminNote, allowRetroactive }).catch((err) => {
-            console.error('[DoodhTrack] Backend approval tx failed:', err);
-          });
+          if (import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true') {
+            void callApproveChangeRequestTx({ requestId, adminNote, allowRetroactive }).catch((err) => {
+              console.error('[DoodhTrack] Backend approval tx failed:', err);
+            });
+          } else {
+            persistIfLive(db, res.nextDb, [
+              'subscriptions',
+              'subscriptionChanges',
+              'customerPauses',
+              'deliveryRecords',
+              'deliveryEvents',
+              'changeRequests',
+              'notificationQueue',
+              'auditLogs',
+            ]);
+          }
         }
         notify('success', 'Request approved', outMsg);
         return { ok: true, message: outMsg };
@@ -787,7 +803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, error: 'Failed to approve request' };
       }
     },
-    [currentUser, db, notify]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const rejectRequest = useCallback(
