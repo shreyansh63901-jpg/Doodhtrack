@@ -1,11 +1,49 @@
 import React, { useState } from 'react';
+import { Download } from 'lucide-react';
 import { useApp } from '@/app/providers/AppProvider';
 import { Button, Card, Input, Label, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { ReminderIntervalMinutes } from '@/types/domain';
 
 export const SettingsPage: React.FC = () => {
-  const { business, settings, firebaseConfigured, fcmConfigured, whatsappConfigured, updateSettings, logout } = useApp();
+  const { db, business, settings, todayIST, firebaseConfigured, fcmConfigured, whatsappConfigured, updateSettings, notify, logout } = useApp();
+
+  const handleExportBackup = () => {
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      businessId: business.id,
+      businessName: business.name,
+      schemaVersion: '1.0',
+      data: {
+        businesses: db.businesses,
+        businessSettings: db.businessSettings,
+        customers: db.customers,
+        products: db.products,
+        productPriceHistory: db.productPriceHistory,
+        subscriptions: db.subscriptions,
+        subscriptionChanges: db.subscriptionChanges,
+        customerPauses: db.customerPauses,
+        changeRequests: db.changeRequests,
+        deliveryRecords: db.deliveryRecords,
+        deliveryEvents: db.deliveryEvents,
+        invoices: db.invoices,
+        payments: db.payments,
+        paymentAllocations: db.paymentAllocations,
+        expenses: db.expenses,
+        auditLogs: db.auditLogs,
+      },
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `doodhtrack-backup-${todayIST}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify('success', 'Backup exported', `Saved doodhtrack-backup-${todayIST}.json`);
+  };
 
   const [bizName, setBizName] = useState(business.name);
   const [phone, setPhone] = useState(business.phone);
@@ -118,6 +156,19 @@ export const SettingsPage: React.FC = () => {
             <StatusBadge status={whatsappConfigured ? 'active' : 'pending'} label={whatsappConfigured ? 'Configured' : 'Not configured'} />
           </div>
         </div>
+      </Card>
+
+      {/* Free Backup Export */}
+      <Card className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p className="text-[15px] font-bold text-ink">Free JSON Data Backup</p>
+          <p className="text-[13px] text-ink-secondary mt-0.5">
+            Download a complete snapshot of your customers, rates, deliveries, invoices, payments, and audit logs. Save a copy weekly to Google Drive or your computer.
+          </p>
+        </div>
+        <Button type="button" variant="secondary" size="sm" onClick={handleExportBackup} className="shrink-0">
+          <Download className="h-4 w-4" /> Export backup JSON
+        </Button>
       </Card>
 
       <Card className="p-5 flex items-center justify-between">

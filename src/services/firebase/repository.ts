@@ -208,6 +208,17 @@ export function subscribeAuthorizedDatabase(
     for (const col of adminCollections) {
       listen(col, query(collection(db, col), where('businessId', '==', user.businessId)));
     }
+  } else if (user.role === 'delivery_staff') {
+    const staffCollections: Array<keyof DoodhTrackDatabase> = [
+      'customers',
+      'subscriptions',
+      'customerPauses',
+      'deliveryRecords',
+      'deliveryEvents',
+    ];
+    for (const col of staffCollections) {
+      listen(col, query(collection(db, col), where('businessId', '==', user.businessId)));
+    }
   } else if (user.role === 'customer' && user.customerId) {
     unsubs.push(
       onSnapshot(

@@ -600,49 +600,100 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pauseSubscription = useCallback(
     (subscriptionId: string) => {
+      const nowIso = new Date().toISOString();
+      const target = db.subscriptions.find((s) => s.id === subscriptionId);
       const next: DoodhTrackDatabase = {
         ...db,
         subscriptions: db.subscriptions.map((s) =>
-          s.id === subscriptionId ? { ...s, status: 'paused', updatedAt: new Date().toISOString() } : s
+          s.id === subscriptionId ? { ...s, status: 'paused', updatedAt: nowIso } : s
         ),
+        auditLogs: [
+          {
+            id: `aud_${Date.now()}`,
+            businessId: target?.businessId ?? currentUser?.businessId ?? DEMO_BUSINESS_ID,
+            entityType: 'subscription',
+            entityId: subscriptionId,
+            action: 'subscription.paused',
+            actorId: currentUser?.uid ?? 'usr_admin',
+            actorName: currentUser?.name ?? 'Admin',
+            actorRole: currentUser?.role ?? 'admin',
+            summary: `Paused subscription ${subscriptionId}`,
+            createdAt: nowIso,
+          },
+          ...db.auditLogs,
+        ],
       };
       setDb(next);
-      persistIfLive(db, next, ['subscriptions']);
+      persistIfLive(db, next, ['subscriptions', 'auditLogs']);
       notify('info', 'Subscription paused');
     },
-    [db, notify, persistIfLive]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const resumeSubscription = useCallback(
     (subscriptionId: string) => {
+      const nowIso = new Date().toISOString();
+      const target = db.subscriptions.find((s) => s.id === subscriptionId);
       const next: DoodhTrackDatabase = {
         ...db,
         subscriptions: db.subscriptions.map((s) =>
-          s.id === subscriptionId ? { ...s, status: 'active', updatedAt: new Date().toISOString() } : s
+          s.id === subscriptionId ? { ...s, status: 'active', updatedAt: nowIso } : s
         ),
+        auditLogs: [
+          {
+            id: `aud_${Date.now()}`,
+            businessId: target?.businessId ?? currentUser?.businessId ?? DEMO_BUSINESS_ID,
+            entityType: 'subscription',
+            entityId: subscriptionId,
+            action: 'subscription.resumed',
+            actorId: currentUser?.uid ?? 'usr_admin',
+            actorName: currentUser?.name ?? 'Admin',
+            actorRole: currentUser?.role ?? 'admin',
+            summary: `Resumed subscription ${subscriptionId}`,
+            createdAt: nowIso,
+          },
+          ...db.auditLogs,
+        ],
       };
       setDb(next);
-      persistIfLive(db, next, ['subscriptions']);
+      persistIfLive(db, next, ['subscriptions', 'auditLogs']);
       notify('success', 'Subscription resumed');
     },
-    [db, notify, persistIfLive]
+    [currentUser, db, notify, persistIfLive]
   );
 
   const endSubscription = useCallback(
     (subscriptionId: string) => {
+      const nowIso = new Date().toISOString();
+      const target = db.subscriptions.find((s) => s.id === subscriptionId);
       const next: DoodhTrackDatabase = {
         ...db,
         subscriptions: db.subscriptions.map((s) =>
           s.id === subscriptionId
-            ? { ...s, status: 'ended', effectiveTo: todayIST, updatedAt: new Date().toISOString() }
+            ? { ...s, status: 'ended', effectiveTo: todayIST, updatedAt: nowIso }
             : s
         ),
+        auditLogs: [
+          {
+            id: `aud_${Date.now()}`,
+            businessId: target?.businessId ?? currentUser?.businessId ?? DEMO_BUSINESS_ID,
+            entityType: 'subscription',
+            entityId: subscriptionId,
+            action: 'subscription.ended',
+            actorId: currentUser?.uid ?? 'usr_admin',
+            actorName: currentUser?.name ?? 'Admin',
+            actorRole: currentUser?.role ?? 'admin',
+            summary: `Ended subscription ${subscriptionId} effective ${todayIST}`,
+            createdAt: nowIso,
+          },
+          ...db.auditLogs,
+        ],
       };
       setDb(next);
-      persistIfLive(db, next, ['subscriptions']);
+      persistIfLive(db, next, ['subscriptions', 'auditLogs']);
       notify('info', 'Subscription ended');
     },
-    [db, notify, persistIfLive, todayIST]
+    [currentUser, db, notify, persistIfLive, todayIST]
   );
 
   const editSubscriptionVersioned = useCallback(
@@ -1077,16 +1128,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateSettings = useCallback(
     (businessPatch: Partial<Business>, settingsPatch: Partial<BusinessSettings>) => {
       const nowIso = new Date().toISOString();
+      const bizId = currentUser?.businessId ?? business.id ?? DEMO_BUSINESS_ID;
       const next: DoodhTrackDatabase = {
         ...db,
         businesses: db.businesses.map((b, i) => (i === 0 ? { ...b, ...businessPatch, updatedAt: nowIso } : b)),
         businessSettings: db.businessSettings.map((s, i) => (i === 0 ? { ...s, ...settingsPatch, updatedAt: nowIso } : s)),
+        auditLogs: [
+          {
+            id: `aud_${Date.now()}`,
+            businessId: bizId,
+            entityType: 'settings',
+            entityId: bizId,
+            action: 'settings.updated',
+            actorId: currentUser?.uid ?? 'usr_admin',
+            actorName: currentUser?.name ?? 'Admin',
+            actorRole: currentUser?.role ?? 'admin',
+            summary: `Updated business/billing settings`,
+            createdAt: nowIso,
+          },
+          ...db.auditLogs,
+        ],
       };
       setDb(next);
-      persistIfLive(db, next, ['businesses', 'businessSettings']);
+      persistIfLive(db, next, ['businesses', 'businessSettings', 'auditLogs']);
       notify('success', 'Settings saved');
     },
-    [db, notify, persistIfLive]
+    [business.id, currentUser, db, notify, persistIfLive]
   );
 
   const resetDemoData = useCallback(() => {

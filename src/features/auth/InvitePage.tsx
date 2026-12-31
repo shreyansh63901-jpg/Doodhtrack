@@ -104,11 +104,15 @@ export const InvitePage: React.FC = () => {
               <Loader2 className="h-5 w-5 animate-spin text-forest" />
               Checking your invitation link...
             </div>
-          ) : !invite ? (
+          ) : !invite || (invite.expiresAt && new Date(invite.expiresAt).getTime() < Date.now() && !invite.usedAt) ? (
             <div className="text-center py-4">
               <KeyRound className="h-8 w-8 text-ink-muted mx-auto mb-2" />
-              <h1 className="text-[17px] font-semibold text-ink">Invalid invitation</h1>
-              <p className="text-[13px] text-ink-secondary mt-1">
+              <h1 className="text-[17px] font-bold text-ink">
+                {invite && invite.expiresAt && new Date(invite.expiresAt).getTime() < Date.now()
+                  ? 'Invitation expired'
+                  : 'Invalid invitation'}
+              </h1>
+              <p className="text-[14px] text-ink-secondary mt-1">
                 This invite link was not found or has expired. Ask your milk supplier for a fresh invite link.
               </p>
               <Link to="/login" className="inline-block mt-5">

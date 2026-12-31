@@ -39,7 +39,7 @@ service cloud.firestore {
     }
 
     // Users collection: users can read their own profile; cannot self-escalate role.
-    // Customers may self-create ONLY with role == 'customer' and a valid unused admin-issued invite token.
+    // Customers may self-create ONLY with role == 'customer' and a valid unused, unexpired admin-issued invite token.
     match /users/{uid} {
       allow read: if isSignedIn() && (
         request.auth.uid == uid || isAdmin(resource.data.businessId)
@@ -52,6 +52,8 @@ service cloud.firestore {
         && request.resource.data.inviteToken is string
         && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteToken))
         && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteToken)).data.usedAt == null
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt <= get(/databases/$(database)/documents/invites/$(request.resource.data.inviteToken)).data.expiresAt
         && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteToken)).data.businessId == request.resource.data.businessId
         && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteToken)).data.customerId == request.resource.data.customerId;
       allow update: if isSignedIn()
@@ -68,7 +70,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isAdmin(resource.data.businessId);
       allow create: if isAdmin(request.resource.data.businessId)
-        && request.resource.data.usedAt == null;
+        && request.resource.data.usedAt == null
+        && request.resource.data.expiresAt is string;
       allow update: if (
           isAdmin(resource.data.businessId)
           && request.resource.data.businessId == resource.data.businessId
@@ -77,6 +80,7 @@ service cloud.firestore {
           isSignedIn()
           && resource.data.usedAt == null
           && request.resource.data.usedAt is string
+          && request.resource.data.usedAt <= resource.data.expiresAt
           && request.resource.data.usedByUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedAt', 'usedByUid'])
         );
@@ -97,7 +101,11 @@ service cloud.firestore {
       allow read: if isAdmin(resource.data.businessId)
         || isDeliveryStaff(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, customerId);
-      allow create: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.address is string
+        && request.resource.data.address.size() <= 400;
       allow update: if (
           isAdmin(resource.data.businessId)
           && request.resource.data.businessId == resource.data.businessId
@@ -107,6 +115,9 @@ service cloud.firestore {
           && request.resource.data.businessId == resource.data.businessId
           && request.resource.data.status == resource.data.status
           && request.resource.data.authUid == resource.data.authUid
+          && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 120))
+          && (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 400))
+          && (!('deliveryInstructions' in request.resource.data) || (request.resource.data.deliveryInstructions is string && request.resource.data.deliveryInstructions.size() <= 300))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'name',
             'phone',
@@ -197,9 +208,22 @@ service cloud.firestore {
       allow read: if isAdmin(resource.data.businessId)
         || isDeliveryStaff(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      allow create: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.expectedQuantity > 0
+        && request.resource.data.deliveredQuantity >= 0
+        && request.resource.data.pricePerUnitPaise is int
+        && request.resource.data.pricePerUnitPaise >= 0
+        && request.resource.data.totalAmountPaise is int
+        && request.resource.data.totalAmountPaise >= 0;
       allow update: if (isAdmin(resource.data.businessId) || isDeliveryStaff(resource.data.businessId))
-        && request.resource.data.businessId == resource.data.businessId;
+        && request.resource.data.businessId == resource.data.businessId
+        && request.resource.data.deliveredQuantity >= 0
+        && request.resource.data.totalAmountPaise is int
+        && request.resource.data.totalAmountPaise >= 0
+        && (
+          !(resource.data.status in ['delivered', 'partial', 'missed', 'customer_skipped', 'cancelled'])
+          || request.resource.data.pricePerUnitPaise == resource.data.pricePerUnitPaise
+        );
       allow delete: if false;
     }
 
@@ -214,7 +238,15 @@ service cloud.firestore {
     match /invoices/{invoiceId} {
       allow read: if isAdmin(resource.data.businessId)
         || isCustomerOwner(resource.data.businessId, resource.data.customerId);
-      allow create: if isAdmin(request.resource.data.businessId);
+      allow create: if isAdmin(request.resource.data.businessId)
+        && request.resource.data.totalAmountPaise is int
+        && request.resource.data.totalAmountPaise >= 0
+        && request.resource.data.currentChargesPaise is int
+        && request.resource.data.currentChargesPaise >= 0
+        && request.resource.data.paymentsAppliedPaise is int
+        && request.resource.data.paymentsAppliedPaise >= 0
+        && request.resource.data.paymentsAppliedPaise <= request.resource.data.totalAmountPaise
+        && request.resource.data.balancePaise == request.resource.data.totalAmountPaise - request.resource.data.paymentsAppliedPaise;
       // Locked invoices can ONLY update payment settlement fields (items/totals stay immutable forever).
       allow update: if isAdmin(resource.data.businessId)
         && request.resource.data.businessId == resource.data.businessId
@@ -227,8 +259,11 @@ service cloud.firestore {
               'status',
               'updatedAt'
             ])
+            && request.resource.data.paymentsAppliedPaise is int
+            && request.resource.data.paymentsAppliedPaise >= 0
+            && request.resource.data.paymentsAppliedPaise <= resource.data.totalAmountPaise
             && request.resource.data.balancePaise is int
-            && request.resource.data.balancePaise >= 0
+            && request.resource.data.balancePaise == resource.data.totalAmountPaise - request.resource.data.paymentsAppliedPaise
           )
         );
       allow delete: if false;
@@ -242,6 +277,9 @@ service cloud.firestore {
           isAdmin(request.resource.data.businessId)
           && request.resource.data.amountPaise is int
           && request.resource.data.amountPaise > 0
+          && request.resource.data.allocatedAmountPaise is int
+          && request.resource.data.allocatedAmountPaise >= 0
+          && request.resource.data.allocatedAmountPaise <= request.resource.data.amountPaise
         )
         || (
           isCustomerOwner(request.resource.data.businessId, request.resource.data.customerId)
@@ -252,7 +290,10 @@ service cloud.firestore {
           && request.resource.data.allocatedAmountPaise == 0
         );
       allow update: if isAdmin(resource.data.businessId)
-        && request.resource.data.businessId == resource.data.businessId;
+        && request.resource.data.businessId == resource.data.businessId
+        && request.resource.data.allocatedAmountPaise is int
+        && request.resource.data.allocatedAmountPaise >= 0
+        && request.resource.data.allocatedAmountPaise <= request.resource.data.amountPaise;
       allow delete: if false;
     }
 
