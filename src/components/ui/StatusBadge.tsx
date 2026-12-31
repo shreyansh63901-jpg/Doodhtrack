@@ -1,46 +1,42 @@
 import React from 'react';
 import { cn } from '@/lib/formatting';
+import { useI18n } from '@/app/providers/I18nProvider';
 
 type Tone = 'success' | 'warning' | 'error' | 'info' | 'neutral' | 'forest';
 
 const TONE_CLASSES: Record<Tone, string> = {
-  success: 'bg-status-success-bg text-status-success border-status-success/15',
-  warning: 'bg-status-warning-bg text-status-warning border-status-warning/20',
-  error: 'bg-status-error-bg text-status-error border-status-error/15',
-  info: 'bg-status-info-bg text-status-info border-status-info/15',
+  success: 'bg-status-success-bg text-status-success border-status-success/30',
+  warning: 'bg-butter-soft text-butter-ink border-butter-ink/30',
+  error: 'bg-status-error-bg text-status-error border-status-error/30',
+  info: 'bg-status-info-bg text-status-info border-status-info/30',
   neutral: 'bg-surface-subtle text-ink-secondary border-surface-border',
-  forest: 'bg-sage-light text-forest border-forest/15',
+  forest: 'bg-sage-light text-forest border-forest/25',
 };
 
-const STATUS_MAP: Record<string, { label: string; tone: Tone }> = {
-  // Delivery statuses
-  scheduled: { label: 'Scheduled', tone: 'neutral' },
-  out_for_delivery: { label: 'Out for delivery', tone: 'info' },
-  delivered: { label: 'Delivered', tone: 'success' },
-  partial: { label: 'Partial', tone: 'warning' },
-  missed: { label: 'Missed', tone: 'error' },
-  customer_skipped: { label: 'Skipped', tone: 'neutral' },
-  cancelled: { label: 'Cancelled', tone: 'neutral' },
-  // Account / Subscription
-  active: { label: 'Active', tone: 'success' },
-  paused: { label: 'Paused', tone: 'warning' },
-  inactive: { label: 'Inactive', tone: 'neutral' },
-  ended: { label: 'Ended', tone: 'neutral' },
-  superseded: { label: 'Superseded', tone: 'info' },
-  // Requests
-  pending: { label: 'Pending', tone: 'warning' },
-  approved: { label: 'Approved', tone: 'success' },
-  rejected: { label: 'Rejected', tone: 'error' },
-  // Invoices
-  draft: { label: 'Draft', tone: 'neutral' },
-  unpaid: { label: 'Unpaid', tone: 'warning' },
-  partially_paid: { label: 'Partially paid', tone: 'info' },
-  paid: { label: 'Paid', tone: 'success' },
-  overdue: { label: 'Overdue', tone: 'error' },
-  // Payments & Notifications
-  verified: { label: 'Verified', tone: 'success' },
-  sent: { label: 'Sent', tone: 'success' },
-  failed: { label: 'Failed', tone: 'error' },
+const STATUS_MAP: Record<string, { en: string; hi: string; tone: Tone }> = {
+  scheduled: { en: 'Scheduled', hi: 'तय समय', tone: 'neutral' },
+  out_for_delivery: { en: 'On the way', hi: 'रास्ते में', tone: 'info' },
+  delivered: { en: 'Delivered', hi: 'दिया गया', tone: 'success' },
+  partial: { en: 'Partial', hi: 'आधा दिया', tone: 'warning' },
+  missed: { en: 'Missed', hi: 'चूक गया', tone: 'error' },
+  customer_skipped: { en: 'Skipped', hi: 'छोड़ा गया', tone: 'neutral' },
+  cancelled: { en: 'Cancelled', hi: 'रद्द', tone: 'neutral' },
+  active: { en: 'Active', hi: 'सक्रिय', tone: 'success' },
+  paused: { en: 'Paused', hi: 'रुका हुआ', tone: 'warning' },
+  inactive: { en: 'Inactive', hi: 'निष्क्रिय', tone: 'neutral' },
+  ended: { en: 'Ended', hi: 'समाप्त', tone: 'neutral' },
+  superseded: { en: 'Replaced', hi: 'बदला गया', tone: 'info' },
+  pending: { en: 'Pending', hi: 'लंबित', tone: 'warning' },
+  approved: { en: 'Approved', hi: 'स्वीकृत', tone: 'success' },
+  rejected: { en: 'Rejected', hi: 'अस्वीकृत', tone: 'error' },
+  draft: { en: 'Draft', hi: 'ड्राफ़्ट', tone: 'neutral' },
+  unpaid: { en: 'Unpaid', hi: 'बाकी', tone: 'warning' },
+  partially_paid: { en: 'Part paid', hi: 'आधा जमा', tone: 'info' },
+  paid: { en: 'Paid', hi: 'जमा', tone: 'success' },
+  overdue: { en: 'Overdue', hi: 'बकाया', tone: 'error' },
+  verified: { en: 'Verified', hi: 'सत्यापित', tone: 'success' },
+  sent: { en: 'Sent', hi: 'भेजा गया', tone: 'success' },
+  failed: { en: 'Failed', hi: 'विफल', tone: 'error' },
 };
 
 export const StatusBadge: React.FC<{
@@ -48,19 +44,21 @@ export const StatusBadge: React.FC<{
   label?: string;
   className?: string;
 }> = ({ status, label, className }) => {
+  const { locale } = useI18n();
   const meta = STATUS_MAP[status] ?? {
-    label: status.replace(/_/g, ' '),
+    en: status.replace(/_/g, ' '),
+    hi: status.replace(/_/g, ' '),
     tone: 'neutral' as Tone,
   };
   return (
     <span
       className={cn(
-        'inline-flex items-center px-2 py-0.5 rounded-md border text-[11.5px] font-medium whitespace-nowrap capitalize',
+        'inline-flex items-center px-2.5 py-0.5 rounded-md border text-[12.5px] font-semibold whitespace-nowrap',
         TONE_CLASSES[meta.tone],
         className
       )}
     >
-      {label ?? meta.label}
+      {label ?? (locale === 'hi' ? meta.hi : meta.en)}
     </span>
   );
 };
@@ -75,17 +73,17 @@ export const MetricCell: React.FC<{
     tone === 'forest'
       ? 'text-forest'
       : tone === 'warning'
-        ? 'text-status-warning'
+        ? 'text-butter-ink'
         : tone === 'error'
           ? 'text-status-error'
           : 'text-ink';
   return (
-    <div className="bg-surface border border-surface-border rounded-card p-4">
-      <p className="text-[12px] text-ink-secondary">{label}</p>
-      <p className={cn('text-[22px] font-semibold tabular-nums mt-1 leading-tight', color)}>
+    <div className="bg-surface border border-surface-border rounded-card p-3.5 sm:p-4">
+      <p className="text-[12.5px] font-semibold text-ink-secondary">{label}</p>
+      <p className={cn('text-[23px] font-bold tabular-nums mt-0.5 leading-tight', color)}>
         {value}
       </p>
-      {hint && <p className="text-[11.5px] text-ink-muted mt-1">{hint}</p>}
+      {hint && <p className="text-[12px] text-ink-muted mt-0.5">{hint}</p>}
     </div>
   );
 };

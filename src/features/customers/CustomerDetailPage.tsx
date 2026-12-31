@@ -10,6 +10,7 @@ import {
   Phone,
 } from 'lucide-react';
 import { useApp } from '@/app/providers/AppProvider';
+import { MilkCardCalendar } from '@/components/shared/MilkCardCalendar';
 import { Button, Card, EmptyState, Tabs } from '@/components/ui/primitives';
 import { MetricCell, StatusBadge } from '@/components/ui/StatusBadge';
 import {
@@ -227,6 +228,15 @@ export const CustomerDetailPage: React.FC = () => {
               hint={data.nextDelivery ? formatDateDDMMMYYYY(data.nextDelivery.deliveryDate) : undefined}
             />
           </div>
+
+          <MilkCardCalendar
+            records={data.deliveries}
+            products={db.products}
+            initialMonth={todayIST.slice(0, 7)}
+            todayKey={todayIST}
+            title={`${customer.name} — Monthly Milk Card`}
+            subtitle={`${customer.customerCode} · ${customer.locality}`}
+          />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Card className="p-5 space-y-3">

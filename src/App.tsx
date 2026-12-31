@@ -2,10 +2,12 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppProvider, useApp } from '@/app/providers/AppProvider';
+import { I18nProvider } from '@/app/providers/I18nProvider';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { PortalLayout } from '@/components/layout/PortalLayout';
 
-// Auth
+// Public & Auth
+import { LandingPage } from '@/features/landing/LandingPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage';
 import { InvitePage } from '@/features/auth/InvitePage';
@@ -64,16 +66,16 @@ const RequireRole: React.FC<{ role: 'admin' | 'customer'; children: React.ReactN
   return <>{children}</>;
 };
 
-const RootRedirect: React.FC = () => {
+const RootLandingOrApp: React.FC = () => {
   const { currentUser, authLoading } = useApp();
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-surface-canvas flex items-center justify-center text-[13.5px] text-ink-secondary">
+      <div className="min-h-screen bg-surface-canvas flex items-center justify-center text-[15px] font-medium text-ink-secondary">
         Loading DoodhTrack...
       </div>
     );
   }
-  if (!currentUser) return <Navigate to="/login" replace />;
+  if (!currentUser) return <LandingPage />;
   return (
     <Navigate
       to={currentUser.role === 'customer' ? '/portal/home' : '/admin/dashboard'}
@@ -83,12 +85,13 @@ const RootRedirect: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <QueryClientProvider client={queryClient}>
-    <AppProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<RootRedirect />} />
-          <Route path="/login" element={<LoginPage />} />
+  <I18nProvider>
+    <QueryClientProvider client={queryClient}>
+      <AppProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<RootLandingOrApp />} />
+            <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/invite/:token" element={<InvitePage />} />
 
@@ -139,11 +142,12 @@ export const App: React.FC = () => (
             <Route path="profile" element={<PortalProfilePage />} />
           </Route>
 
-          <Route path="*" element={<RootRedirect />} />
-        </Routes>
-      </BrowserRouter>
-    </AppProvider>
-  </QueryClientProvider>
+            <Route path="*" element={<RootLandingOrApp />} />
+          </Routes>
+        </BrowserRouter>
+      </AppProvider>
+    </QueryClientProvider>
+  </I18nProvider>
 );
 
 export default App;

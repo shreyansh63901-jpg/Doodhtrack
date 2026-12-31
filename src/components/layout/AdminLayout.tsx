@@ -21,29 +21,31 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useApp } from '@/app/providers/AppProvider';
+import { LanguageToggle, useI18n } from '@/app/providers/I18nProvider';
 import { BrandLogo } from '@/components/shared/BrandLogo';
 import { cn } from '@/lib/formatting';
 
 const PRIMARY_NAV = [
-  { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/admin/deliveries', label: 'Deliveries', icon: Truck },
-  { to: '/admin/customers', label: 'Customers', icon: Users },
-  { to: '/admin/requests', label: 'Requests', icon: GitPullRequest, badgeKey: 'requests' as const },
-  { to: '/admin/billing', label: 'Billing', icon: FileText },
+  { to: '/admin/dashboard', key: 'navDashboard', icon: LayoutDashboard },
+  { to: '/admin/deliveries', key: 'navDeliveries', icon: Truck },
+  { to: '/admin/customers', key: 'navCustomers', icon: Users },
+  { to: '/admin/requests', key: 'navRequests', icon: GitPullRequest, badgeKey: 'requests' as const },
+  { to: '/admin/billing', key: 'navBilling', icon: FileText },
 ];
 
 const SECONDARY_NAV = [
-  { to: '/admin/subscriptions', label: 'Subscriptions', icon: Repeat },
-  { to: '/admin/products', label: 'Products', icon: Milk },
-  { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays },
-  { to: '/admin/payments', label: 'Payments', icon: CreditCard, badgeKey: 'payments' as const },
-  { to: '/admin/notifications', label: 'Notifications', icon: Bell, badgeKey: 'notifs' as const },
-  { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
-  { to: '/admin/settings', label: 'Settings', icon: Settings },
+  { to: '/admin/subscriptions', key: 'navSubscriptions', icon: Repeat },
+  { to: '/admin/products', key: 'navProducts', icon: Milk },
+  { to: '/admin/calendar', key: 'navCalendar', icon: CalendarDays },
+  { to: '/admin/payments', key: 'navPayments', icon: CreditCard, badgeKey: 'payments' as const },
+  { to: '/admin/notifications', key: 'navNotifications', icon: Bell, badgeKey: 'notifs' as const },
+  { to: '/admin/reports', key: 'navReports', icon: BarChart3 },
+  { to: '/admin/settings', key: 'navSettings', icon: Settings },
 ];
 
 export const AdminLayout: React.FC = () => {
   const { db, business, currentUser, mode, logout, resetDemoData } = useApp();
+  const { tr } = useI18n();
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,11 +86,11 @@ export const AdminLayout: React.FC = () => {
         }
       >
         <span className="flex items-center gap-2.5 min-w-0">
-          <Icon className="h-[17px] w-[17px] shrink-0" strokeWidth={1.8} />
-          <span className="truncate">{item.label}</span>
+          <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
+          <span className="truncate">{tr(item.key)}</span>
         </span>
         {count > 0 && (
-          <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-status-warning-bg text-status-warning tabular-nums">
+          <span className="text-[11.5px] font-bold px-1.5 py-0.5 rounded-md bg-butter text-butter-ink tabular-nums">
             {count}
           </span>
         )}
@@ -98,6 +100,9 @@ export const AdminLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-surface-canvas flex flex-col lg:flex-row">
+      <a href="#admin-main" className="skip-link">
+        Skip to main content
+      </a>
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[240px] lg:fixed lg:inset-y-0 lg:left-0 bg-surface border-r border-surface-border z-30">
         <div className="px-5 h-16 flex items-center justify-between border-b border-surface-border">
@@ -179,19 +184,20 @@ export const AdminLayout: React.FC = () => {
           </form>
 
           <div className="flex items-center gap-2">
+            <LanguageToggle />
             {mode === 'demo' && (
-              <span className="lg:hidden text-[10.5px] font-medium px-2 py-0.5 rounded bg-status-warning-bg text-status-warning">
+              <span className="lg:hidden text-[11px] font-bold px-2 py-0.5 rounded bg-butter-soft text-butter-ink">
                 Demo
               </span>
             )}
             <button
               onClick={() => navigate('/admin/notifications')}
-              className="relative h-9 w-9 rounded-control flex items-center justify-center text-ink-secondary hover:bg-surface-subtle hover:text-ink transition-colors"
+              className="relative h-10 w-10 rounded-control flex items-center justify-center text-ink-secondary hover:bg-surface-subtle hover:text-ink transition-colors"
               aria-label="Notifications"
             >
-              <Bell className="h-[18px] w-[18px]" />
+              <Bell className="h-[19px] w-[19px]" />
               {failedNotifs + pendingRequests > 0 && (
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-status-warning" />
+                <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-status-error border border-surface" />
               )}
             </button>
             <button
@@ -206,18 +212,18 @@ export const AdminLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 lg:px-8 py-5 lg:py-7 pb-24 lg:pb-10">
+        <main id="admin-main" className="flex-1 w-full max-w-[1280px] mx-auto px-4 lg:px-8 py-5 lg:py-7 pb-24 lg:pb-10">
           <Outlet />
         </main>
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-surface-border px-2 pt-1.5 pb-safe flex items-center justify-around">
+      <nav aria-label="Primary navigation" className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t-2 border-surface-border px-1 pt-1.5 pb-safe flex items-center justify-around">
         {[
-          { to: '/admin/dashboard', label: 'Home', icon: LayoutDashboard },
-          { to: '/admin/deliveries', label: 'Deliveries', icon: Truck },
-          { to: '/admin/customers', label: 'Customers', icon: Users },
-          { to: '/admin/requests', label: 'Requests', icon: GitPullRequest, count: pendingRequests },
+          { to: '/admin/dashboard', key: 'navDashboard', icon: LayoutDashboard },
+          { to: '/admin/deliveries', key: 'navDeliveries', icon: Truck },
+          { to: '/admin/customers', key: 'navCustomers', icon: Users },
+          { to: '/admin/requests', key: 'navRequests', icon: GitPullRequest, count: pendingRequests },
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -226,25 +232,25 @@ export const AdminLayout: React.FC = () => {
               to={item.to}
               className={({ isActive }) =>
                 cn(
-                  'relative flex flex-col items-center gap-0.5 py-1.5 px-3 rounded-control text-[11px] font-medium min-w-[60px]',
-                  isActive ? 'text-forest' : 'text-ink-muted'
+                  'relative flex flex-col items-center gap-0.5 py-1.5 px-2.5 rounded-control text-[12px] font-semibold min-w-[60px] min-h-[48px] justify-center',
+                  isActive ? 'text-forest bg-sage-light' : 'text-ink-secondary'
                 )
               }
             >
-              <Icon className="h-5 w-5" strokeWidth={1.8} />
-              <span>{item.label}</span>
+              <Icon className="h-5 w-5" strokeWidth={1.9} />
+              <span>{tr(item.key)}</span>
               {Boolean(item.count && item.count > 0) && (
-                <span className="absolute top-1 right-2.5 h-2 w-2 rounded-full bg-status-warning" />
+                <span className="absolute top-1 right-2 h-2.5 w-2.5 rounded-full bg-status-error border border-surface" />
               )}
             </NavLink>
           );
         })}
         <button
           onClick={() => setMoreOpen(true)}
-          className="flex flex-col items-center gap-0.5 py-1.5 px-3 rounded-control text-[11px] font-medium text-ink-muted min-w-[60px]"
+          className="flex flex-col items-center gap-0.5 py-1.5 px-2.5 rounded-control text-[12px] font-semibold text-ink-secondary min-w-[60px] min-h-[48px] justify-center"
         >
           <MoreHorizontal className="h-5 w-5" />
-          <span>More</span>
+          <span>{tr('navMore')}</span>
         </button>
       </nav>
 

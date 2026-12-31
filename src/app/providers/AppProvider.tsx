@@ -50,6 +50,8 @@ export interface ToastMessage {
   tone: 'success' | 'error' | 'info';
   title: string;
   description?: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 interface AppContextValue {
@@ -64,7 +66,12 @@ interface AppContextValue {
   todayIST: string;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
-  notify: (tone: ToastMessage['tone'], title: string, description?: string) => void;
+  notify: (
+    tone: ToastMessage['tone'],
+    title: string,
+    description?: string,
+    options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+  ) => void;
 
   // Auth
   authLoading: boolean;
@@ -158,13 +165,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const notify = useCallback((tone: ToastMessage['tone'], title: string, description?: string) => {
-    const id = `tst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-1), { id, tone, title, description }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
-  }, []);
+  const notify = useCallback(
+    (
+      tone: ToastMessage['tone'],
+      title: string,
+      description?: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      const id = `tst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const duration = options?.durationMs ?? (options?.onAction ? 8000 : 3400);
+      setToasts((prev) => [
+        ...prev.slice(-1),
+        { id, tone, title, description, actionLabel: options?.actionLabel, onAction: options?.onAction },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, duration);
+    },
+    []
+  );
 
   const persistIfLive = useCallback(
     (
@@ -699,11 +718,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDelivery: AppContextValue['updateDelivery'] = useCallback(
     (params) => {
       if (!currentUser) return false;
+      const previousRecord = db.deliveryRecords.find((d) => d.id === params.deliveryId);
       try {
         const res = updateDeliveryStatus(db, { ...params, actor: currentUser });
         setDb(res.nextDb);
         persistIfLive(db, res.nextDb, ['deliveryRecords', 'deliveryEvents', 'auditLogs', 'notificationQueue']);
-        notify('success', `Marked ${params.newStatus.replace(/_/g, ' ')}`);
+
+        const canUndo = previousRecord && !params.allowOverrideFinalized && previousRecord.status !== params.newStatus;
+        notify(
+          'success',
+          `Marked ${params.newStatus.replace(/_/g, ' ')}`,
+          canUndo ? 'Tap Undo within 8 seconds if you tapped the wrong row.' : undefined,
+          canUndo
+            ? {
+                actionLabel: 'Undo',
+                durationMs: 8000,
+                onAction: () => {
+                  const nowIso = new Date().toISOString();
+                  setDb((latest) => {
+                    const revertedRecords = latest.deliveryRecords.map((d) =>
+                      d.id === previousRecord.id ? { ...previousRecord, updatedAt: nowIso } : d
+                    );
+                    const undoAudit = {
+                      id: `aud_undo_${Date.now()}`,
+                      businessId: previousRecord.businessId,
+                      entityType: 'delivery' as const,
+                      entityId: previousRecord.id,
+                      action: 'delivery.undone',
+                      actorId: currentUser.uid,
+                      actorName: currentUser.name,
+                      actorRole: currentUser.role,
+                      summary: `Reverted delivery (${previousRecord.deliveryDate}) back to ${previousRecord.status} via Undo`,
+                      createdAt: nowIso,
+                    };
+                    const undoEvent = {
+                      id: `devt_undo_${Date.now()}`,
+                      businessId: previousRecord.businessId,
+                      deliveryId: previousRecord.id,
+                      event: 'status_reverted_undo',
+                      previousStatus: params.newStatus,
+                      newStatus: previousRecord.status,
+                      actorId: currentUser.uid,
+                      actorRole: currentUser.role,
+                      source: 'admin_web' as const,
+                      eventTime: nowIso,
+                      remarks: 'One-tap Undo pressed within 8s window',
+                    };
+                    const undoneDb: DoodhTrackDatabase = {
+                      ...latest,
+                      deliveryRecords: revertedRecords,
+                      deliveryEvents: [...latest.deliveryEvents, undoEvent],
+                      auditLogs: [undoAudit, ...latest.auditLogs],
+                    };
+                    persistIfLive(latest, undoneDb, ['deliveryRecords', 'deliveryEvents', 'auditLogs']);
+                    return undoneDb;
+                  });
+                  notify('info', 'Delivery restored', `Reverted back to ${previousRecord.status.replace(/_/g, ' ')}.`);
+                },
+              }
+            : undefined
+        );
         return true;
       } catch (err) {
         notify('error', 'Update failed', err instanceof Error ? err.message : 'Unable to update delivery');
@@ -1111,22 +1185,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   return (
     <AppContext.Provider value={value}>
       {children}
-      {/* Toast viewport */}
-      <div className="fixed top-16 md:top-auto md:bottom-5 right-3 md:right-4 z-[60] flex flex-col gap-2 max-w-xs md:max-w-sm w-[calc(100%-1.5rem)] pointer-events-none no-print">
+      {/* Toast viewport with Undo support */}
+      <div
+        aria-live="polite"
+        className="fixed top-16 md:top-auto md:bottom-5 right-3 md:right-4 z-[60] flex flex-col gap-2 max-w-xs md:max-w-sm w-[calc(100%-1.5rem)] pointer-events-none no-print"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="pointer-events-auto flex items-start gap-2.5 bg-surface border border-surface-border shadow-popover rounded-card px-3.5 py-3 text-[13px]"
+            role={toast.tone === 'error' ? 'alert' : 'status'}
+            className="pointer-events-auto flex items-start gap-2.5 bg-surface border-2 border-surface-border shadow-popover rounded-card px-3.5 py-3 text-[13.5px]"
           >
-            {toast.tone === 'success' && <CheckCircle2 className="h-4 w-4 text-status-success shrink-0 mt-0.5" />}
-            {toast.tone === 'error' && <AlertTriangle className="h-4 w-4 text-status-error shrink-0 mt-0.5" />}
-            {toast.tone === 'info' && <Info className="h-4 w-4 text-status-info shrink-0 mt-0.5" />}
+            {toast.tone === 'success' && <CheckCircle2 className="h-4.5 w-4.5 text-status-success shrink-0 mt-0.5" />}
+            {toast.tone === 'error' && <AlertTriangle className="h-4.5 w-4.5 text-status-error shrink-0 mt-0.5" />}
+            {toast.tone === 'info' && <Info className="h-4.5 w-4.5 text-status-info shrink-0 mt-0.5" />}
             <div className="flex-1 min-w-0">
-              <p className="font-medium text-ink">{toast.title}</p>
-              {toast.description && <p className="text-[12px] text-ink-secondary mt-0.5">{toast.description}</p>}
+              <p className="font-semibold text-ink">{toast.title}</p>
+              {toast.description && <p className="text-[12.5px] text-ink-secondary mt-0.5">{toast.description}</p>}
             </div>
-            <button onClick={() => dismissToast(toast.id)} className="text-ink-muted hover:text-ink">
-              <X className="h-3.5 w-3.5" />
+            {toast.actionLabel && toast.onAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.onAction?.();
+                  dismissToast(toast.id);
+                }}
+                className="min-h-[36px] px-3 rounded-control bg-butter text-butter-ink font-bold text-[13px] hover:opacity-90 shrink-0"
+              >
+                {toast.actionLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              aria-label="Dismiss notification"
+              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded text-ink-secondary hover:text-ink"
+            >
+              <X className="h-4 w-4" />
             </button>
           </div>
         ))}

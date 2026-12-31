@@ -18,7 +18,7 @@ import { MetricCell } from '@/components/ui/StatusBadge';
 import { exportToCsv, formatINR, formatLitres, formatMonthLabel } from '@/lib/formatting';
 import { downloadSummaryReportPdf } from '@/services/pdf/invoicePdf';
 
-const CHART_COLORS = ['#244B3B', '#78917C', '#4778A5', '#C58A35'];
+const CHART_COLORS = ['#1E4631', '#486A55', '#B0850E', '#245882'];
 
 export const ReportsPage: React.FC = () => {
   const { db, business } = useApp();
@@ -190,8 +190,8 @@ export const ReportsPage: React.FC = () => {
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="Cow" stackId="a" fill="#244B3B" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Buffalo" stackId="a" fill="#78917C" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Cow" stackId="a" fill="#1E4631" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Buffalo" stackId="a" fill="#D5B24A" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

@@ -20,7 +20,7 @@ export const BrandLogo: React.FC<{ compact?: boolean; className?: string }> = ({
     </div>
     {!compact && (
       <div className="leading-none">
-        <span className="text-[15.5px] font-semibold tracking-tight text-ink">DoodhTrack</span>
+        <span className="text-[18px] font-bold tracking-tight text-ink">DoodhTrack</span>
       </div>
     )}
   </div>

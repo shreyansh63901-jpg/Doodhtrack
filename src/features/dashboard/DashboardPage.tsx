@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '@/app/providers/AppProvider';
+import { useI18n } from '@/app/providers/I18nProvider';
 import { Button, Card, EmptyState } from '@/components/ui/primitives';
 import { MetricCell, StatusBadge } from '@/components/ui/StatusBadge';
 import {
@@ -26,6 +27,7 @@ import {
 
 export const DashboardPage: React.FC = () => {
   const { db, business, todayIST, updateDelivery, generateDeliveriesForDate } = useApp();
+  const { locale, tr } = useI18n();
   const navigate = useNavigate();
 
   const currentMonth = todayIST.slice(0, 7);
@@ -99,51 +101,53 @@ export const DashboardPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => navigate('/admin/customers?new=1')}>
-            <UserPlus className="h-4 w-4" /> Add customer
+            <UserPlus className="h-4 w-4" /> {tr('addCustomer')}
           </Button>
           <Button variant="outline" size="sm" onClick={() => navigate('/admin/payments?new=1')}>
-            <CreditCard className="h-4 w-4" /> Record payment
+            <CreditCard className="h-4 w-4" /> {tr('recordPayment')}
           </Button>
           <Button size="sm" onClick={() => navigate('/admin/deliveries')}>
-            <Truck className="h-4 w-4" /> Delivery run
+            <Truck className="h-4 w-4" /> {tr('deliveryRun')}
           </Button>
         </div>
       </div>
 
       {/* Summary metrics (computed strictly from real records) */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        <MetricCell label="Active customers" value={metrics.activeCustomers} hint={`${db.customers.length} total`} />
+        <MetricCell label={tr('activeCustomers')} value={metrics.activeCustomers} hint={`${db.customers.length} total`} />
         <MetricCell
-          label="Today's expected"
+          label={tr('expectedLitres')}
           value={formatLitres(metrics.expectedLitres)}
           hint={`${metrics.todayDeliveries.length} drops`}
         />
         <MetricCell
-          label="Delivered litres"
+          label={tr('deliveredLitres')}
           value={formatLitres(metrics.deliveredLitres)}
           tone="forest"
           hint={
             metrics.expectedLitres > 0
               ? `${Math.round((metrics.deliveredLitres / metrics.expectedLitres) * 100)}% completed`
-              : 'No drops yet'
+              : locale === 'hi'
+                ? 'अभी कोई डिलीवरी नहीं'
+                : 'No drops yet'
           }
         />
         <MetricCell
-          label="Pending deliveries"
+          label={tr('pendingDrops')}
           value={metrics.pendingCount}
           tone={metrics.pendingCount > 0 ? 'warning' : 'default'}
-          hint="Scheduled / in transit"
+          hint={locale === 'hi' ? 'तय / रास्ते में' : 'Scheduled / in transit'}
         />
         <MetricCell
-          label="This month's sales"
+          label={tr('monthSales')}
           value={formatINR(metrics.monthSalesPaise)}
-          hint="Actual delivered"
+          hint={locale === 'hi' ? 'दिया गया दूध' : 'Actual delivered'}
         />
         <MetricCell
-          label="Outstanding dues"
+          label={tr('outstandingDues')}
           value={formatINR(metrics.outstandingPaise)}
           tone={metrics.outstandingPaise > 0 ? 'error' : 'default'}
-          hint="Across issued bills"
+          hint={locale === 'hi' ? 'जारी बिलों पर' : 'Across issued bills'}
         />
       </div>
 
@@ -151,24 +155,24 @@ export const DashboardPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Today's Delivery Queue */}
         <Card className="lg:col-span-8 overflow-hidden">
-          <div className="px-5 py-4 border-b border-surface-border flex items-center justify-between gap-3">
+          <div className="px-5 py-4 bg-forest text-white flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-[16px] font-semibold text-ink">Today’s Delivery Queue</h2>
-              <p className="text-[12.5px] text-ink-secondary">
-                Sorted by individual customer delivery time
+              <h2 className="text-[17px] font-bold">{tr('todaysQueue')}</h2>
+              <p className="text-[12.5px] text-white/85">
+                {locale === 'hi' ? 'सुबह के तय समय के अनुसार' : 'Sorted by individual customer delivery time'}
               </p>
             </div>
             <div className="flex items-center gap-2">
               {metrics.todayDeliveries.length === 0 && (
                 <Button size="sm" variant="secondary" onClick={() => generateDeliveriesForDate(todayIST)}>
-                  <Plus className="h-3.5 w-3.5" /> Generate today
+                  <Plus className="h-4 w-4" /> {tr('generateSync')}
                 </Button>
               )}
               <Link
                 to="/admin/deliveries"
-                className="text-[12.5px] font-medium text-forest hover:underline inline-flex items-center gap-1"
+                className="text-[13px] font-semibold text-butter hover:underline inline-flex items-center gap-1"
               >
-                View all <ArrowRight className="h-3.5 w-3.5" />
+                {locale === 'hi' ? 'सभी देखें' : 'View all'} <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
@@ -223,7 +227,7 @@ export const DashboardPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 sm:shrink-0 pl-[82px] sm:pl-0">
+                      <div className="flex items-center gap-2 sm:shrink-0 pl-[82px] sm:pl-0">
                       {customer && (
                         <a
                           href={buildMapsUrl({
@@ -235,10 +239,11 @@ export const DashboardPage: React.FC = () => {
                           })}
                           target="_blank"
                           rel="noreferrer"
-                          className="h-8 w-8 rounded-control border border-surface-border flex items-center justify-center text-ink-secondary hover:text-forest hover:bg-sage-light/60"
+                          className="h-11 w-11 rounded-control border border-surface-border flex items-center justify-center text-ink-secondary hover:text-forest hover:bg-sage-light"
                           title="Open in Google Maps"
+                          aria-label={`Open ${customer.name}'s address in Google Maps`}
                         >
-                          <Navigation className="h-3.5 w-3.5" />
+                          <Navigation className="h-4 w-4" />
                         </a>
                       )}
                       {canAct ? (
